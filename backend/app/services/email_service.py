@@ -5,6 +5,13 @@ import httpx
 from email.mime.text import MIMEText
 from app.config import settings
 
+def _mask_log_email(addr: str) -> str:
+    if not addr or "@" not in addr:
+        return "***"
+    local, dom = addr.split("@", 1)
+    return f"{local[:2]}***@{dom}" if len(local) > 2 else f"***@{dom}"
+
+
 def send_otp_email(recipient_email: str, otp: str, role: str = "student") -> bool:
     """
     Sends an OTP email to the recipient.
@@ -48,7 +55,9 @@ def send_otp_email(recipient_email: str, otp: str, role: str = "student") -> boo
                 "Content-Type": "application/json"
             }
             
-            demo_email = os.environ.get("DEMO_OTP_EMAIL") or getattr(settings, "DEMO_OTP_EMAIL", None)
+            demo_email = None
+            if env != "production":
+                demo_email = os.environ.get("DEMO_OTP_EMAIL") or getattr(settings, "DEMO_OTP_EMAIL", None)
             target_to = demo_email if demo_email else recipient_email
             
             payload = {
@@ -69,9 +78,9 @@ def send_otp_email(recipient_email: str, otp: str, role: str = "student") -> boo
             # Return success only if Resend returns 200 or 202
             if response.status_code in [200, 202]:
                 if demo_email:
-                    print(f"[EMAIL SERVICE - RESEND] Successfully sent OTP email redirecting to demo target {demo_email} (intended: {recipient_email})")
+                    print(f"[EMAIL SERVICE - RESEND] Successfully sent OTP email (dev demo redirect active)")
                 else:
-                    print(f"[EMAIL SERVICE - RESEND] Successfully sent OTP email to {recipient_email}")
+                    print(f"[EMAIL SERVICE - RESEND] Successfully sent OTP email to {_mask_log_email(recipient_email)}")
                 return True
             else:
                 # Do NOT log response details to avoid exposing secrets.
@@ -117,7 +126,9 @@ def send_otp_email(recipient_email: str, otp: str, role: str = "student") -> boo
             salutation = "Dear Student," if role == "student" else "Dear User,"
             signature = "Regards,\nStudent360 Team\nKarpagam College of Engineering"
             
-            demo_email = os.environ.get("DEMO_OTP_EMAIL") or getattr(settings, "DEMO_OTP_EMAIL", None)
+            demo_email = None
+            if env != "production":
+                demo_email = os.environ.get("DEMO_OTP_EMAIL") or getattr(settings, "DEMO_OTP_EMAIL", None)
             target_to = demo_email if demo_email else recipient_email
             
             msg = MIMEText(
@@ -143,9 +154,9 @@ def send_otp_email(recipient_email: str, otp: str, role: str = "student") -> boo
                 server.send_message(msg)
                 
             if demo_email:
-                print(f"[EMAIL SERVICE - SMTP] Successfully sent OTP email redirecting to demo target {demo_email} (intended: {recipient_email})")
+                print(f"[EMAIL SERVICE - SMTP] Successfully sent OTP email (dev demo redirect active)")
             else:
-                print(f"[EMAIL SERVICE] Successfully sent OTP email to {recipient_email}")
+                print(f"[EMAIL SERVICE] Successfully sent OTP email to {_mask_log_email(recipient_email)}")
             return True
         except smtplib.SMTPAuthenticationError as e:
             raise Exception("SMTPAuthenticationError: Email authentication failed. Please check SMTP credentials.")

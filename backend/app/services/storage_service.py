@@ -87,3 +87,13 @@ async def upload_file_to_supabase(
         "file_path": unique_filename,
         "original_filename": file.filename
     }
+
+
+def get_signed_url(file_path: str, expires_in: int = 300, bucket: str = None) -> str:
+    """Generates a short-lived signed URL for private bucket objects."""
+    supabase = get_supabase_client()
+    target_bucket = bucket or SUPABASE_STORAGE_BUCKET
+    res = supabase.storage.from_(target_bucket).create_signed_url(file_path, expires_in)
+    if isinstance(res, dict):
+        return res.get("signedURL") or res.get("signedUrl") or ""
+    return ""

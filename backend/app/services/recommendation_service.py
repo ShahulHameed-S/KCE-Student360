@@ -3,7 +3,7 @@ from app.models.student import Student
 from app.models.score import StudentAnalytics
 from app.utils.domain_utils import normalize_domain
 
-def get_student_recommendations(db: Session, domain: str, limit: int) -> list:
+def get_student_recommendations(db: Session, domain: str, limit: int, allowed_student_ids: list = None) -> list:
     """
     Ranks and retrieves top recommended students in a given domain or overall.
     Calculates strength level and returns a detailed explanation.
@@ -14,6 +14,10 @@ def get_student_recommendations(db: Session, domain: str, limit: int) -> list:
     query = db.query(Student, StudentAnalytics).join(
         StudentAnalytics, Student.id == StudentAnalytics.student_id
     )
+    if allowed_student_ids is not None:
+        if not allowed_student_ids:
+            return []
+        query = query.filter(Student.id.in_(allowed_student_ids))
 
     # 2. Sort by the specific domain average or overall score
     if norm_cat == "DSA":

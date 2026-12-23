@@ -69,20 +69,20 @@ def get_public_portfolio(db: Session, register_no: str) -> dict:
                 pass
         print(f"[DEBUG_PUBLIC_PORTFOLIO] identifier: {register_no} | student.id: {student.id} | student.register_no: {student.register_no} | student.user_id: {student.user_id} | customization_exists: {has_cust} | cust.student_id: {cust_student_id} | cgpa_in_json: {cgpa_in_json}")
 
-    # Submissions (Filter out rejected items, include pending clearly marked or approved verified)
+    # Public portfolios must NEVER expose Pending or Rejected submissions or their proof files.
     projects = db.query(StudentProject).filter(
         StudentProject.student_id == student.id,
-        StudentProject.status != "Rejected"
+        StudentProject.status == "Approved"
     ).all()
     
     certifications = db.query(StudentCertification).filter(
         StudentCertification.student_id == student.id,
-        StudentCertification.status != "Rejected"
+        StudentCertification.status == "Approved"
     ).all()
 
     achievements = db.query(StudentAchievement).filter(
         StudentAchievement.student_id == student.id,
-        StudentAchievement.status != "Rejected"
+        StudentAchievement.status == "Approved"
     ).all()
 
     scores = db.query(AssessmentScore).filter(
@@ -242,12 +242,12 @@ def get_public_portfolio(db: Session, register_no: str) -> dict:
         custom_data["hero"] = {}
     custom_data["hero"]["cgpa"] = cgpa_str
 
-    # Toggles
-    show_cgpa = hero_data.get("showCgpa", True)
-    show_email = hero_data.get("showEmail", True)
-    show_phone = hero_data.get("showPhone", True)
-    show_register_no = hero_data.get("showRegisterNo", True)
-    show_location = hero_data.get("showLocation", True)
+    # Toggles (support hero camelCase and top-level snake_case fallback)
+    show_cgpa = bool(hero_data.get("showCgpa", custom_data.get("show_cgpa", True)))
+    show_email = bool(hero_data.get("showEmail", custom_data.get("show_email", True)))
+    show_phone = bool(hero_data.get("showPhone", custom_data.get("show_phone", True)))
+    show_register_no = bool(hero_data.get("showRegisterNo", custom_data.get("show_register_no", True)))
+    show_location = bool(hero_data.get("showLocation", custom_data.get("show_location", True)))
 
     # Social & Resume Links
     github_url = links_data.get("github") or (custom_obj.github_url if custom_obj and custom_obj.github_url else "")
@@ -315,6 +315,12 @@ def get_public_portfolio(db: Session, register_no: str) -> dict:
             old_key = old_mapping.get(sec_name)
             if old_key and old_key in custom_data:
                 sec_def["visible"] = bool(custom_data[old_key])
+            elif sec_name == "resume" and "show_resume" in custom_data:
+                sec_def["visible"] = bool(custom_data["show_resume"])
+
+    # Fail-closed: honor DB boolean column resume_visibility in addition to JSON flags
+    if custom_obj is not None and custom_obj.resume_visibility is False:
+        sections_config["resume"]["visible"] = False
 
     legacy_visibility = {
         "showProjects": sections_config["projects"]["visible"],
@@ -344,40 +350,52 @@ def get_public_portfolio(db: Session, register_no: str) -> dict:
     from app.utils.url_utils import build_portfolio_urls
     port_urls = build_portfolio_urls(student.register_no, ext_portfolio_url)
 
-    # 3. Format Student section
+    # 3. Format Student section (strict server-side privacy redaction + signed URLs)
+    from app.utils.file_utils import resolve_storage_url
+    safe_profile_image = resolve_storage_url(profile_image) if profile_image else ""
+    safe_email = email if show_email else ""
+    safe_phone = phone if show_phone else ""
+    safe_cgpa_num = (
+        (float(custom_cgpa) if (custom_cgpa is not None and str(custom_cgpa).strip() != "") else (getattr(student, "cgpa", None) or 0.0))
+        if show_cgpa else None
+    )
+    safe_cgpa_str = cgpa_str if show_cgpa else ""
+
     student_dict = {
         "id": student.id,
         "register_no": student.register_no,
         "registerNo": student.register_no,
         "name": display_name,
-        "email": email if show_email else "",
-        "phone": phone if show_phone else "",
+        "email": safe_email,
+        "phone": safe_phone,
         "department": student.department,
         "year": student.year,
         "section": student.section,
         "batch": student.batch,
-        "cgpa": float(custom_cgpa) if (custom_cgpa is not None and str(custom_cgpa).strip() != "") else (getattr(student, "cgpa", None) or 0.0),
-        "avatar_url": profile_image or "",
-        "profile_image_url": profile_image or "",
-        "image_url": profile_image or "",
-        "profile_image": profile_image or "",
-        "profileImage": profile_image or "",
+        "cgpa": safe_cgpa_num,
+        "avatar_url": safe_profile_image,
+        "profile_image_url": safe_profile_image,
+        "image_url": safe_profile_image,
+        "profile_image": safe_profile_image,
+        "profileImage": safe_profile_image,
         "external_portfolio_url": port_urls["external_portfolio_url"],
         "default_portfolio_url": port_urls["default_portfolio_url"],
         "student360_portfolio_url": port_urls["student360_portfolio_url"]
     }
 
-    # 4. Format Resume validation
+    # 4. Format Resume validation (only expose resume URL when BOTH show_resume and use_in_portfolio are True)
     resume_dict = None
     show_resume = sections_config["resume"]["visible"]
+    expose_resume = bool(show_resume and resume_obj and resume_obj.use_in_portfolio)
 
-    if resume_obj:
+    if resume_obj and expose_resume:
         resume_skills = []
         if resume_obj.key_skills_json:
             try:
                 resume_skills = json.loads(resume_obj.key_skills_json)
             except Exception:
                 pass
+        signed_resume_url = resolve_storage_url(resume_obj.file_path) if resume_obj.file_path else ""
         resume_dict = {
             "id": resume_obj.id,
             "resume_title": resume_obj.resume_title,
@@ -395,21 +413,39 @@ def get_public_portfolio(db: Session, register_no: str) -> dict:
             "skillsJson": resume_obj.key_skills_json,
             "file_name": resume_obj.file_name or "",
             "fileName": resume_obj.file_name or "",
-            "file_url": resume_obj.file_path or "",
-            "fileUrl": resume_obj.file_path or "",
-            "file_path": resume_obj.file_path or "",
-            "filePath": resume_obj.file_path or "",
-            "resume_url": resume_obj.file_path or "",
-            "resumeUrl": resume_obj.file_path or "",
+            "file_url": signed_resume_url,
+            "fileUrl": signed_resume_url,
+            "file_path": signed_resume_url,
+            "filePath": signed_resume_url,
+            "resume_url": signed_resume_url,
+            "resumeUrl": signed_resume_url,
             "github_url": github_url,
             "linkedin_url": linkedin_url,
             "portfolio_url": resume_obj.portfolio_url or "",
-            "use_in_portfolio": bool(resume_obj.use_in_portfolio and show_resume),
-            "useInPortfolio": bool(resume_obj.use_in_portfolio and show_resume),
+            "use_in_portfolio": True,
+            "useInPortfolio": True,
             "uploaded_at": resume_obj.updated_at.isoformat() if resume_obj.updated_at else "",
             "updated_at": resume_obj.updated_at.isoformat() if resume_obj.updated_at else "",
             "updatedAt": resume_obj.updated_at.isoformat() if resume_obj.updated_at else ""
         }
+
+    # Deep-copy custom_data to redact hidden contact/resume fields server-side
+    import copy
+    redacted_custom_data = copy.deepcopy(custom_data) if isinstance(custom_data, dict) else {}
+    if isinstance(redacted_custom_data.get("hero"), dict):
+        if not show_email:
+            redacted_custom_data["hero"].pop("email", None)
+        if not show_phone:
+            redacted_custom_data["hero"].pop("phone", None)
+        if not show_cgpa:
+            redacted_custom_data["hero"].pop("cgpa", None)
+    if isinstance(redacted_custom_data.get("links"), dict):
+        if not show_email:
+            redacted_custom_data["links"].pop("email", None)
+        if not show_phone:
+            redacted_custom_data["links"].pop("phone", None)
+        if not expose_resume:
+            redacted_custom_data["links"].pop("resume", None)
 
     # 5. Format Customizations details
     custom_dict = {
@@ -426,9 +462,9 @@ def get_public_portfolio(db: Session, register_no: str) -> dict:
         "external_portfolio_url": port_urls["external_portfolio_url"],
         "default_portfolio_url": port_urls["default_portfolio_url"],
         "student360_portfolio_url": port_urls["student360_portfolio_url"],
-        "email": email,
-        "phone": phone,
-        "location": location,
+        "email": safe_email,
+        "phone": safe_phone,
+        "location": location if show_location else "",
         "theme": custom_obj.theme if custom_obj else "Dark Minimal",
         "section_visibility_json": legacy_visibility,
         "sectionVisibility": legacy_visibility,
@@ -439,7 +475,7 @@ def get_public_portfolio(db: Session, register_no: str) -> dict:
         "displayName": display_name,
         "welcomeText": welcome_text,
         "avatarInitials": avatar_initials,
-        "cgpa": cgpa_str,
+        "cgpa": safe_cgpa_str,
         "showCgpa": show_cgpa,
         "showEmail": show_email,
         "showPhone": show_phone,
@@ -452,12 +488,12 @@ def get_public_portfolio(db: Session, register_no: str) -> dict:
             "leetcode": leetcode_url,
             "hackerrank": hackerrank_url,
             "website": website_url,
-            "resume": resume_url_custom,
+            "resume": resolve_storage_url(resume_url_custom) if expose_resume else "",
             "external_portfolio_url": port_urls["external_portfolio_url"]
         },
         "sections": sections_config,
         "music": music_config,
-        "customization_data": custom_data
+        "customization_data": redacted_custom_data
     }
 
     # 6. Format Performance dictionary
@@ -501,56 +537,62 @@ def get_public_portfolio(db: Session, register_no: str) -> dict:
             "scoreHistory": score_history
         }
 
-    # 7. Format Submissions lists
+    # 7. Format Submissions lists (strictly Approved AND section visible; fail-closed)
     serialized_projects = []
-    for p in projects:
-        pd = to_dict(p)
-        tech_list = []
-        if p.tech_stack:
-            try:
-                if p.tech_stack.startswith("["):
-                    tech_list = json.loads(p.tech_stack)
-                else:
-                    tech_list = [s.strip() for s in p.tech_stack.split(",") if s.strip()]
-            except Exception:
-                tech_list = [p.tech_stack]
-        pd["tech_stack"] = tech_list
-        pd["techStack"] = tech_list
-        pd["proofFile"] = p.proof_file or ""
-        pd["proof_file"] = p.proof_file or ""
-        pd["githubLink"] = p.github_link or ""
-        pd["github_link"] = p.github_link or ""
-        pd["liveDemoLink"] = p.live_demo_link or ""
-        pd["live_demo_link"] = p.live_demo_link or ""
-        pd["mentorFeedback"] = p.mentor_feedback or ""
-        pd["mentor_feedback"] = p.mentor_feedback or ""
-        serialized_projects.append(pd)
+    if sections_config["projects"]["visible"]:
+        for p in projects:
+            pd = to_dict(p)
+            tech_list = []
+            if p.tech_stack:
+                try:
+                    if p.tech_stack.startswith("["):
+                        tech_list = json.loads(p.tech_stack)
+                    else:
+                        tech_list = [s.strip() for s in p.tech_stack.split(",") if s.strip()]
+                except Exception:
+                    tech_list = [p.tech_stack]
+            pd["tech_stack"] = tech_list
+            pd["techStack"] = tech_list
+            signed_p_proof = resolve_storage_url(p.proof_file) if (p.proof_file and p.status == "Approved") else ""
+            pd["proofFile"] = signed_p_proof
+            pd["proof_file"] = signed_p_proof
+            pd["githubLink"] = p.github_link or ""
+            pd["github_link"] = p.github_link or ""
+            pd["liveDemoLink"] = p.live_demo_link or ""
+            pd["live_demo_link"] = p.live_demo_link or ""
+            pd["mentorFeedback"] = p.mentor_feedback or ""
+            pd["mentor_feedback"] = p.mentor_feedback or ""
+            serialized_projects.append(pd)
 
     serialized_certs = []
-    for c in certifications:
-        cd = to_dict(c)
-        cd["proofFile"] = c.proof_file or ""
-        cd["proof_file"] = c.proof_file or ""
-        cd["certificateLink"] = c.certificate_link or ""
-        cd["certificate_link"] = c.certificate_link or ""
-        cd["credentialId"] = c.credential_id or ""
-        cd["credential_id"] = c.credential_id or ""
-        cd["mentorFeedback"] = c.mentor_feedback or ""
-        cd["mentor_feedback"] = c.mentor_feedback or ""
-        serialized_certs.append(cd)
+    if sections_config["certifications"]["visible"]:
+        for c in certifications:
+            cd = to_dict(c)
+            signed_c_proof = resolve_storage_url(c.proof_file) if (c.proof_file and c.status == "Approved") else ""
+            cd["proofFile"] = signed_c_proof
+            cd["proof_file"] = signed_c_proof
+            cd["certificateLink"] = c.certificate_link or ""
+            cd["certificate_link"] = c.certificate_link or ""
+            cd["credentialId"] = c.credential_id or ""
+            cd["credential_id"] = c.credential_id or ""
+            cd["mentorFeedback"] = c.mentor_feedback or ""
+            cd["mentor_feedback"] = c.mentor_feedback or ""
+            serialized_certs.append(cd)
 
     serialized_achs = []
-    for a in achievements:
-        ad = to_dict(a)
-        ad["proofFile"] = a.proof_file or ""
-        ad["proof_file"] = a.proof_file or ""
-        ad["proofLink"] = a.proof_link or ""
-        ad["proof_link"] = a.proof_link or ""
-        ad["achievementType"] = a.achievement_type
-        ad["achievement_type"] = a.achievement_type
-        ad["mentorFeedback"] = a.mentor_feedback or ""
-        ad["mentor_feedback"] = a.mentor_feedback or ""
-        serialized_achs.append(ad)
+    if sections_config["achievements"]["visible"]:
+        for a in achievements:
+            ad = to_dict(a)
+            signed_a_proof = resolve_storage_url(a.proof_file) if (a.proof_file and a.status == "Approved") else ""
+            ad["proofFile"] = signed_a_proof
+            ad["proof_file"] = signed_a_proof
+            ad["proofLink"] = a.proof_link or ""
+            ad["proof_link"] = a.proof_link or ""
+            ad["achievementType"] = a.achievement_type
+            ad["achievement_type"] = a.achievement_type
+            ad["mentorFeedback"] = a.mentor_feedback or ""
+            ad["mentor_feedback"] = a.mentor_feedback or ""
+            serialized_achs.append(ad)
 
     # AI Summary
     ai_sum_dict = {}
@@ -602,12 +644,12 @@ def get_public_portfolio(db: Session, register_no: str) -> dict:
         },
         "ai_summary": ai_sum_dict,
         "aiSummary": ai_sum_dict,
-        "avatar_url": profile_image or "",
-        "profile_image_url": profile_image or "",
-        "image_url": profile_image or "",
-        "profile_image": profile_image or "",
-        "profileImage": profile_image or "",
-        "cgpa": cgpa_str
+        "avatar_url": safe_profile_image,
+        "profile_image_url": safe_profile_image,
+        "image_url": safe_profile_image,
+        "profile_image": safe_profile_image,
+        "profileImage": safe_profile_image,
+        "cgpa": safe_cgpa_str
     }
 
     return portfolio

@@ -254,7 +254,43 @@ export const StudentMyProfilePage = () => {
   };
 
   if (loading) {
-    return <LoadingSpinner size="lg" text="Retrieving your student profile..." />;
+    return (
+      <div className="p-6 space-y-6 max-w-7xl mx-auto w-full animate-pulse">
+        {/* Header Section Skeleton */}
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-6 border border-[#D1D5DB]">
+          <div className="flex items-center space-x-4">
+            <div className="w-16 h-16 bg-slate-200"></div>
+            <div className="space-y-2">
+              <div className="h-4 w-48 bg-slate-200"></div>
+              <div className="h-3 w-32 bg-slate-200"></div>
+            </div>
+          </div>
+          <div className="h-8 w-24 bg-slate-200"></div>
+        </div>
+
+        {/* KPI Grid Skeleton */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          {[1, 2, 3, 4].map((i) => (
+            <div key={i} className="bg-white p-4 border border-[#D1D5DB] space-y-2">
+              <div className="h-3 w-16 bg-slate-200"></div>
+              <div className="h-6 w-24 bg-slate-200"></div>
+            </div>
+          ))}
+        </div>
+
+        {/* Graphs Grid Skeleton */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div className="bg-white p-5 border border-[#D1D5DB] space-y-4">
+            <div className="h-4 w-32 bg-slate-200"></div>
+            <div className="h-64 bg-slate-100"></div>
+          </div>
+          <div className="bg-white p-5 border border-[#D1D5DB] space-y-4">
+            <div className="h-4 w-32 bg-slate-200"></div>
+            <div className="h-64 bg-slate-100"></div>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   if (error || !student) {

@@ -97,6 +97,19 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
             }
         )
 
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "success": False,
+                "error": {
+                    "code": "AUTH_INACTIVE_USER",
+                    "message": "User account is inactive",
+                    "details": None
+                }
+            }
+        )
+
     return user
 
 def get_current_active_user(current_user: User = Depends(get_current_user)) -> User:

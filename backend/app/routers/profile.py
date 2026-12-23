@@ -4,7 +4,7 @@ from app.dependencies import get_db, get_current_user
 from app.models.user import User
 from app.models.student import Student
 from app.models.profile import UserProfile
-from app.utils.file_utils import save_upload_file
+from app.utils.file_utils import save_upload_file_with_meta, resolve_storage_url
 from app.schemas.profile import ProfileResponse, ProfileUpdate
 
 router = APIRouter()
@@ -22,15 +22,16 @@ def serialize_profile(user: User, profile: UserProfile, db: Session) -> dict:
     bio_text = profile.bio or ""
     bio_extra = {}
     
-    # Image resolution fallback
-    img_path = getattr(profile, "profile_image", None) or ""
-    if not img_path and user.role == "student":
+    # Image resolution fallback (signed URLs for private student bucket)
+    raw_img_path = getattr(profile, "profile_image", None) or ""
+    if not raw_img_path and user.role == "student":
         try:
             s_obj = user.student_profile or db.query(Student).filter(Student.user_id == user.id).first()
             if s_obj and getattr(s_obj, "profile_image", None):
-                img_path = s_obj.profile_image
+                raw_img_path = s_obj.profile_image
         except Exception:
             pass
+    img_path = resolve_storage_url(raw_img_path) if raw_img_path else ""
     if bio_text.startswith("{") and bio_text.endswith("}"):
         try:
             bio_data = json.loads(bio_text)
@@ -276,7 +277,7 @@ async def upload_my_profile_image(
         db.add(profile)
         db.flush()
 
-    file_url = await save_upload_file(file, "profile", user_id=current_user.id)
+    file_url, storage_bucket, storage_path = await save_upload_file_with_meta(file, "profile", user_id=current_user.id)
 
     profile.profile_image = file_url
 
@@ -302,13 +303,14 @@ async def upload_my_profile_image(
     db.commit()
     db.refresh(profile)
 
+    resolved_url = resolve_storage_url(file_url)
     return {
         "success": True,
-        "avatar_url": file_url,
-        "profile_image_url": file_url,
-        "image_url": file_url,
-        "profile_image": file_url,
-        "profileImage": file_url,
+        "avatar_url": resolved_url,
+        "profile_image_url": resolved_url,
+        "image_url": resolved_url,
+        "profile_image": resolved_url,
+        "profileImage": resolved_url,
         "storage_bucket": storage_bucket,
         "storage_path": storage_path,
         "message": "Profile image updated successfully"

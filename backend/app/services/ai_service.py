@@ -458,10 +458,12 @@ async def generate_student_ai_summary(db: Session, student_id: int) -> dict:
 
     return rule_data
 
-def execute_faculty_query(db: Session, query_str: str) -> dict:
+def execute_faculty_query(db: Session, query_str: str, allowed_student_ids: Optional[list] = None) -> dict:
     """
     Parses natural language query patterns submitted by faculties/mentors
     and retrieves structured student database query outputs.
+    When allowed_student_ids is provided (e.g. for mentors), ALL queries and
+    aggregates are strictly scoped to those student IDs.
     """
     normalized_query = query_str.lower().strip()
     
@@ -471,6 +473,23 @@ def execute_faculty_query(db: Session, query_str: str) -> dict:
     limit = 10
     students_list = []
     answer = "No matching query pattern detected. Try queries like 'Top 10 DSA students' or 'Students needing attention'."
+
+    # Strict empty-scope guard for mentors with zero assigned students
+    if allowed_student_ids is not None and len(allowed_student_ids) == 0:
+        return {
+            "intent": "no_assigned_students",
+            "domain": "Overall",
+            "limit": 0,
+            "students": [],
+            "answer": "No students are currently assigned to your mentor account."
+        }
+
+    def scope_student_query(q):
+        if allowed_student_ids is not None:
+            return q.filter(Student.id.in_(allowed_student_ids))
+        return q
+
+    from app.utils.file_utils import resolve_storage_url
 
     # Helper serializer for student rankings
     def map_student_row(student: Student, analytics: StudentAnalytics, idx: int, target_domain: str = "Overall"):
@@ -494,6 +513,7 @@ def execute_faculty_query(db: Session, query_str: str) -> dict:
         else:
             domain_score = analytics.overall_score
 
+        safe_img = resolve_storage_url(student.profile_image) if student.profile_image else ""
         return {
             "rank": idx + 1,
             "id": student.id,
@@ -513,16 +533,16 @@ def execute_faculty_query(db: Session, query_str: str) -> dict:
             "placementReadinessScore": analytics.placement_readiness_score,
             "placement_readiness_level": analytics.placement_readiness_level,
             "placementReadinessLevel": analytics.placement_readiness_level,
-            "profile_image": student.profile_image or "",
-            "profileImage": student.profile_image or ""
+            "profile_image": safe_img,
+            "profileImage": safe_img
         }
 
     # 1.5. Check if query requests summary or performance of a specific student
     student_match = None
     if any(keyword in normalized_query for keyword in ["summary", "performance", "report", "analyse", "analyze"]):
-        # Check database for matching register_no or name in the query string
-        all_students = db.query(Student).all()
-        for s in all_students:
+        # Check ONLY authorized students for matching register_no or name in the query string
+        scoped_students = scope_student_query(db.query(Student)).all()
+        for s in scoped_students:
             if s.register_no.lower() in normalized_query or (s.name and s.name.lower() in normalized_query):
                 student_match = s
                 break
@@ -597,10 +617,10 @@ def execute_faculty_query(db: Session, query_str: str) -> dict:
         intent = "leaderboard"
         domain = matched_domain
         
-        # Query sorting by selected domain score
-        query = db.query(Student, StudentAnalytics).join(
+        # Query sorting by selected domain score (strictly scoped)
+        query = scope_student_query(db.query(Student, StudentAnalytics).join(
             StudentAnalytics, Student.id == StudentAnalytics.student_id
-        )
+        ))
         if matched_domain == "DSA":
             query = query.order_by(StudentAnalytics.dsa_average.desc())
         elif matched_domain == "DBMS":
@@ -625,9 +645,9 @@ def execute_faculty_query(db: Session, query_str: str) -> dict:
         intent = "leaderboard"
         domain = "Overall"
 
-        query = db.query(Student, StudentAnalytics).join(
+        query = scope_student_query(db.query(Student, StudentAnalytics).join(
             StudentAnalytics, Student.id == StudentAnalytics.student_id
-        ).order_by(StudentAnalytics.overall_score.desc()).limit(limit)
+        )).order_by(StudentAnalytics.overall_score.desc()).limit(limit)
         
         results = query.all()
         students_list = [map_student_row(s, a, i, "Overall") for i, (s, a) in enumerate(results)]
@@ -638,18 +658,18 @@ def execute_faculty_query(db: Session, query_str: str) -> dict:
         intent = "placement_readiness"
         domain = "Overall"
 
-        # Retrieve students with Placement Ready status
-        query = db.query(Student, StudentAnalytics).join(
+        # Retrieve students with Placement Ready status (strictly scoped)
+        query = scope_student_query(db.query(Student, StudentAnalytics).join(
             StudentAnalytics, Student.id == StudentAnalytics.student_id
-        ).filter(
+        )).filter(
             StudentAnalytics.placement_readiness_level == "Placement Ready"
         ).order_by(StudentAnalytics.placement_readiness_score.desc()).limit(limit)
 
         results = query.all()
         if not results:
-            query = db.query(Student, StudentAnalytics).join(
+            query = scope_student_query(db.query(Student, StudentAnalytics).join(
                 StudentAnalytics, Student.id == StudentAnalytics.student_id
-            ).order_by(StudentAnalytics.placement_readiness_score.desc()).limit(limit)
+            )).order_by(StudentAnalytics.placement_readiness_score.desc()).limit(limit)
             results = query.all()
 
         students_list = [map_student_row(s, a, i, "Placement") for i, (s, a) in enumerate(results)]
@@ -660,14 +680,17 @@ def execute_faculty_query(db: Session, query_str: str) -> dict:
         intent = "below_average"
         domain = "Overall"
 
-        # Calculate overall class average
-        avg_score = db.query(func.avg(StudentAnalytics.overall_score)).scalar()
+        # Calculate overall average strictly within authorized scope
+        avg_q = db.query(func.avg(StudentAnalytics.overall_score))
+        if allowed_student_ids is not None:
+            avg_q = avg_q.filter(StudentAnalytics.student_id.in_(allowed_student_ids))
+        avg_score = avg_q.scalar()
         if avg_score is None:
             avg_score = 0.0
             
-        query = db.query(Student, StudentAnalytics).join(
+        query = scope_student_query(db.query(Student, StudentAnalytics).join(
             StudentAnalytics, Student.id == StudentAnalytics.student_id
-        ).filter(
+        )).filter(
             StudentAnalytics.overall_score < avg_score
         ).order_by(StudentAnalytics.overall_score.asc()).limit(limit)
 
@@ -680,10 +703,10 @@ def execute_faculty_query(db: Session, query_str: str) -> dict:
         intent = "needing_attention"
         domain = "Overall"
 
-        # Filter criteria: overall < 70 OR placement_level == Needs Training OR any domain < 70
-        query = db.query(Student, StudentAnalytics).join(
+        # Filter criteria: overall < 70 OR placement_level == Needs Training OR any domain < 70 (strictly scoped)
+        query = scope_student_query(db.query(Student, StudentAnalytics).join(
             StudentAnalytics, Student.id == StudentAnalytics.student_id
-        ).filter(
+        )).filter(
             (StudentAnalytics.overall_score < 70.0) |
             (StudentAnalytics.placement_readiness_level == "Needs Training") |
             (StudentAnalytics.dsa_average < 70.0) |
@@ -707,14 +730,18 @@ def execute_faculty_query(db: Session, query_str: str) -> dict:
         "answer": answer
     }
 
-async def execute_assistant_query(db: Session, query_str: str) -> dict:
+async def execute_assistant_query(db: Session, query_str: str, allowed_student_ids: Optional[list] = None) -> dict:
     """
-    Executes database search first, then uses the active LLM provider (Gemini, Groq, OpenRouter)
-    to summarize/explain the database records. If LLM provider is 'mock' or fails, it falls back
-    to the rule-based static response.
+    Executes database search first (strictly scoped by allowed_student_ids when provided),
+    then uses the active LLM provider (Gemini, Groq, OpenRouter) to summarize/explain the
+    authorized database records. If LLM provider is 'mock' or fails, falls back cleanly.
     """
-    # 1. Run database query first using execute_faculty_query
-    result = execute_faculty_query(db, query_str)
+    # 1. Run authorized database query first using execute_faculty_query
+    result = execute_faculty_query(db, query_str, allowed_student_ids=allowed_student_ids)
+
+    if result["intent"] == "no_assigned_students":
+        result["provider"] = "mock"
+        return result
     
     # 2. Check preferred LLM provider
     preferred_provider = get_llm_provider()
@@ -739,7 +766,8 @@ async def execute_assistant_query(db: Session, query_str: str) -> dict:
                 system_instruction = (
                     "You are KCE Student360 AI Assistant, a helpful AI assistant for faculty and mentors "
                     "at Karpagam College of Engineering (KCE). Answer the faculty member's question directly, "
-                    "professionally, and in a friendly tone. Use markdown styling for formatting."
+                    "professionally, and in a friendly tone. Use markdown styling for formatting. "
+                    "SECURITY RULE: Never invent or disclose personal data, grades, emails, or register numbers of individual students."
                 )
                 prompt = f"Faculty member query: {query_str}"
                 response = await call_llm_provider(provider, prompt, system_instruction)

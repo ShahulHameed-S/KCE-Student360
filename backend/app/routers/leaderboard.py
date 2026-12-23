@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from typing import List, Optional
-from app.dependencies import get_db, get_current_user
+from app.dependencies import get_db, get_current_user, RoleRequired
 from app.models.user import User
 from app.services.leaderboard_service import get_leaderboard_data
 
@@ -10,7 +10,7 @@ router = APIRouter()
 @router.get("/debug")
 async def debug_leaderboard(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(RoleRequired(["admin"]))
 ):
     """Debug endpoint to inspect leaderboard stats for the current user."""
     data = get_leaderboard_data(db, "Overall", current_user=current_user)

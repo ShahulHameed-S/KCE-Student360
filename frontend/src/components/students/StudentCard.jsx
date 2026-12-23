@@ -7,9 +7,10 @@ import { Mail, Calendar, ArrowRight } from "lucide-react";
 import { getStudentImageUrl } from "../../utils/imageUtils";
 
 export const StudentCard = ({ student }) => {
+  const [imgError, setImgError] = React.useState(false);
+
   if (!student) return null;
 
-  const [imgError, setImgError] = React.useState(false);
   const avatarSrc = getStudentImageUrl(student);
 
   const getInitials = (name) => {

@@ -52,7 +52,7 @@ import { profileService } from "../services/profileService";
 import { resumeService } from "../services/resumeService";
 import { uploadService } from "../services/uploadService";
 import { adminUploadService } from "../services/adminUploadService";
-import { getAdminStudents, getAdminFaculty, getAdminMentors, getAdminUsers, getAdminCounts, assignStudentsToMentor, uploadMentorAssignmentsExcel, resetStudentPassword, impersonateStudent, getPasswordResetLogs } from "../services/adminService";
+import { getAdminStudents, getAdminFaculty, getAdminMentors, getAdminUsers, getAdminCounts, assignStudentsToMentor, assignAllStudentsToMentor, uploadMentorAssignmentsExcel, resetStudentPassword, impersonateStudent, getPasswordResetLogs } from "../services/adminService";
 import { safeFixed, safePercent } from "../utils/formatters";
 import {
   AddStudentModal,
@@ -1327,7 +1327,7 @@ const getTextValue = (value) => {
 };
 
 export const FacultyDashboard = () => {
-  const { user } = useAuth();
+  const { user, updateUser } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const [adminSection, setAdminSection] = useState("dashboard");
@@ -1487,6 +1487,18 @@ export const FacultyDashboard = () => {
   const [customizationMessage, setCustomizationMessage] = useState("");
   const [editingId, setEditingId] = useState(null);
   const [viewingItem, setViewingItem] = useState(null);
+
+  const [projectFile, setProjectFile] = useState(null);
+  const [certFile, setCertFile] = useState(null);
+  const [achievementFile, setAchievementFile] = useState(null);
+
+  const formatFileSize = (bytes) => {
+    if (!bytes) return "0 Bytes";
+    const k = 1024;
+    const sizes = ["Bytes", "KB", "MB"];
+    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + " " + sizes[i];
+  };
 
   // Submission Form Data States
   const [projectForm, setProjectForm] = useState({
@@ -2250,7 +2262,7 @@ export const FacultyDashboard = () => {
               message={profileMessage}
               setMessage={setProfileMessage}
               user={user}
-              updateUser={useAuth().updateUser}
+              updateUser={updateUser}
             />
           </div>
         ) : (
@@ -2505,7 +2517,7 @@ export const FacultyDashboard = () => {
               message={profileMessage}
               setMessage={setProfileMessage}
               user={user}
-              updateUser={useAuth().updateUser}
+              updateUser={updateUser}
             />
           </div>
         ) : (
@@ -2704,15 +2716,17 @@ export const FacultyDashboard = () => {
 
     const activeProfile = studentProfile || defaultProfile;
 
+    const hasCompetencyData = !!(activeProfile.domain_scores && Object.keys(activeProfile.domain_scores).length > 0 && Object.values(activeProfile.domain_scores).some(val => val > 0));
+
     // Convert student's domain scores for BarChart display
     const studentDomainScores = [
-      { name: "DSA", score: activeProfile.domain_scores?.DSA || 85 },
-      { name: "DBMS", score: activeProfile.domain_scores?.DBMS || 90 },
-      { name: "FullStack", score: activeProfile.domain_scores?.FullStack || 95 },
-      { name: "Aptitude", score: activeProfile.domain_scores?.Aptitude || 75 },
-      { name: "Coding", score: activeProfile.domain_scores?.Coding || 92 },
-      { name: "Academic", score: activeProfile.domain_scores?.Academic || 88 },
-      { name: "Technical", score: activeProfile.domain_scores?.Technical || 94 }
+      { name: "DSA", score: activeProfile.domain_scores?.DSA || 0 },
+      { name: "DBMS", score: activeProfile.domain_scores?.DBMS || 0 },
+      { name: "FullStack", score: activeProfile.domain_scores?.FullStack || 0 },
+      { name: "Aptitude", score: activeProfile.domain_scores?.Aptitude || 0 },
+      { name: "Coding", score: activeProfile.domain_scores?.Coding || 0 },
+      { name: "Academic", score: activeProfile.domain_scores?.Academic || 0 },
+      { name: "Technical", score: activeProfile.domain_scores?.Technical || 0 }
     ];
 
     const approvedAchievementsCount = 
@@ -2741,7 +2755,8 @@ export const FacultyDashboard = () => {
         if (editingId) {
           await studentSubmissionService.updateProject(activeProfile.register_no, {
             id: editingId,
-            ...projectForm
+            ...projectForm,
+            file: projectFile
           });
           setSubmissionMessage("Project updated successfully.");
           setStudentProfile(prev => ({
@@ -2757,7 +2772,8 @@ export const FacultyDashboard = () => {
         } else {
           const res = await studentSubmissionService.submitProject({
             registerNo: activeProfile.register_no,
-            ...projectForm
+            ...projectForm,
+            file: projectFile
           });
           setSubmissionMessage(res.message);
           setStudentProfile(prev => ({
@@ -2773,6 +2789,7 @@ export const FacultyDashboard = () => {
           live_link: "",
           project_type: "AI/ML"
         });
+        setProjectFile(null);
         setActiveForm(null);
         setEditingId(null);
         setTimeout(() => setSubmissionMessage(""), 4000);
@@ -2787,7 +2804,8 @@ export const FacultyDashboard = () => {
         if (editingId) {
           await studentSubmissionService.updateCertification(activeProfile.register_no, {
             id: editingId,
-            ...certForm
+            ...certForm,
+            file: certFile
           });
           setSubmissionMessage("Certification updated successfully.");
           setStudentProfile(prev => ({
@@ -2800,7 +2818,8 @@ export const FacultyDashboard = () => {
         } else {
           const res = await studentSubmissionService.submitCertification({
             registerNo: activeProfile.register_no,
-            ...certForm
+            ...certForm,
+            file: certFile
           });
           setSubmissionMessage(res.message);
           setStudentProfile(prev => ({
@@ -2816,6 +2835,7 @@ export const FacultyDashboard = () => {
           expiry_date: "",
           verification_link: ""
         });
+        setCertFile(null);
         setActiveForm(null);
         setEditingId(null);
         setTimeout(() => setSubmissionMessage(""), 4000);
@@ -2830,7 +2850,8 @@ export const FacultyDashboard = () => {
         if (editingId) {
           await studentSubmissionService.updateAchievement(activeProfile.register_no, {
             id: editingId,
-            ...achievementForm
+            ...achievementForm,
+            file: achievementFile
           });
           setSubmissionMessage("Achievement updated successfully.");
           setStudentProfile(prev => ({
@@ -2843,7 +2864,8 @@ export const FacultyDashboard = () => {
         } else {
           const res = await studentSubmissionService.submitAchievement({
             registerNo: activeProfile.register_no,
-            ...achievementForm
+            ...achievementForm,
+            file: achievementFile
           });
           setSubmissionMessage(res.message);
           setStudentProfile(prev => ({
@@ -2859,6 +2881,7 @@ export const FacultyDashboard = () => {
           date: "",
           proof_link: ""
         });
+        setAchievementFile(null);
         setActiveForm(null);
         setEditingId(null);
         setTimeout(() => setSubmissionMessage(""), 4000);
@@ -3093,19 +3116,27 @@ export const FacultyDashboard = () => {
                   <p className="text-xs text-[#6B7280] font-semibold mt-0.5">Your proficiency rates across evaluation domains</p>
                 </div>
                 <div className="h-72 w-full mt-2">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={studentDomainScores} margin={{ top: 10, right: 10, left: -25, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E5E5" />
-                      <XAxis dataKey="name" stroke="#6B7280" fontSize={11} tickLine={false} axisLine={false} />
-                      <YAxis domain={[0, 100]} stroke="#6B7280" fontSize={11} tickLine={false} axisLine={false} />
-                      <Tooltip cursor={{ fill: "#F7F7F7" }} contentStyle={{ background: "#163941", border: "1px solid #D1D5DB", color: "#fff", borderRadius: "0px" }} />
-                      <Bar dataKey="score" fill="#214C55" radius={[0, 0, 0, 0]}>
-                        {studentDomainScores.map((entry, index) => (
-                          <Cell key={`cell-${index}`} fill={index % 2 === 0 ? "#214C55" : "#C76F2B"} />
-                        ))}
-                      </Bar>
-                    </BarChart>
-                  </ResponsiveContainer>
+                  {hasCompetencyData ? (
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={studentDomainScores} margin={{ top: 10, right: 10, left: -25, bottom: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E5E5" />
+                        <XAxis dataKey="name" stroke="#6B7280" fontSize={11} tickLine={false} axisLine={false} />
+                        <YAxis domain={[0, 100]} stroke="#6B7280" fontSize={11} tickLine={false} axisLine={false} />
+                        <Tooltip cursor={{ fill: "#F7F7F7" }} contentStyle={{ background: "#163941", border: "1px solid #D1D5DB", color: "#fff", borderRadius: "0px" }} />
+                        <Bar dataKey="score" fill="#214C55" radius={[0, 0, 0, 0]}>
+                          {studentDomainScores.map((entry, index) => (
+                            <Cell key={`cell-${index}`} fill={index % 2 === 0 ? "#214C55" : "#C76F2B"} />
+                          ))}
+                        </Bar>
+                      </BarChart>
+                    </ResponsiveContainer>
+                  ) : (
+                    <div className="h-full w-full flex flex-col items-center justify-center bg-slate-50 border border-dashed border-[#D1D5DB] p-6 text-center animate-fade-in">
+                      <Trophy className="w-9 h-9 text-[#6B7280]/70 mb-2.5" />
+                      <p className="text-xs font-black uppercase text-[#214C55] tracking-wider">No Competency Data Logged</p>
+                      <p className="text-[10px] text-[#6B7280] font-semibold mt-1 max-w-[280px]">Your performance scores have not been uploaded by faculty or mentors yet.</p>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -3180,7 +3211,7 @@ export const FacultyDashboard = () => {
               message={profileMessage}
               setMessage={setProfileMessage}
               user={user}
-              updateUser={useAuth().updateUser}
+              updateUser={updateUser}
             />
           </div>
         )}
@@ -3243,19 +3274,27 @@ export const FacultyDashboard = () => {
               <div className="lg:col-span-6 bg-white p-5 border border-[#D1D5DB] shadow-none">
                 <h3 className="text-xs font-extrabold text-[#214C55] uppercase tracking-wider border-b border-[#E5E5E5] pb-2 mb-4">Competency Strengths Chart</h3>
                 <div className="h-64 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={studentDomainScores} margin={{ top: 10, right: 10, left: -25, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E5E5" />
-                      <XAxis dataKey="name" stroke="#6B7280" fontSize={11} tickLine={false} axisLine={false} />
-                      <YAxis domain={[0, 100]} stroke="#6B7280" fontSize={11} tickLine={false} axisLine={false} />
-                      <Tooltip contentStyle={{ background: "#163941", border: "1px solid #D1D5DB", color: "#fff", borderRadius: "0px" }} />
-                      <Bar dataKey="score" fill="#214C55" radius={[0, 0, 0, 0]}>
-                        {studentDomainScores.map((entry, index) => (
-                          <Cell key={`cell-${index}`} fill={index % 2 === 0 ? "#214C55" : "#C76F2B"} />
-                        ))}
-                      </Bar>
-                    </BarChart>
-                  </ResponsiveContainer>
+                  {hasCompetencyData ? (
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={studentDomainScores} margin={{ top: 10, right: 10, left: -25, bottom: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E5E5" />
+                        <XAxis dataKey="name" stroke="#6B7280" fontSize={11} tickLine={false} axisLine={false} />
+                        <YAxis domain={[0, 100]} stroke="#6B7280" fontSize={11} tickLine={false} axisLine={false} />
+                        <Tooltip contentStyle={{ background: "#163941", border: "1px solid #D1D5DB", color: "#fff", borderRadius: "0px" }} />
+                        <Bar dataKey="score" fill="#214C55" radius={[0, 0, 0, 0]}>
+                          {studentDomainScores.map((entry, index) => (
+                            <Cell key={`cell-${index}`} fill={index % 2 === 0 ? "#214C55" : "#C76F2B"} />
+                          ))}
+                        </Bar>
+                      </BarChart>
+                    </ResponsiveContainer>
+                  ) : (
+                    <div className="h-full w-full flex flex-col items-center justify-center bg-slate-50 border border-dashed border-[#D1D5DB] p-6 text-center animate-fade-in">
+                      <Trophy className="w-8 h-8 text-[#6B7280]/70 mb-2" />
+                      <p className="text-xs font-black uppercase text-[#214C55] tracking-wider">No Competency Data Logged</p>
+                      <p className="text-[10px] text-[#6B7280] font-semibold mt-1 max-w-[280px]">Your performance scores have not been uploaded by faculty or mentors yet.</p>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -4395,6 +4434,44 @@ export const FacultyDashboard = () => {
                   </div>
                 </div>
 
+                <div>
+                  <label className="block text-[10px] uppercase font-bold text-[#214C55]">Upload Proof / Project File (optional)</label>
+                  <input
+                    key={projectFile ? projectFile.name : "empty"}
+                    type="file"
+                    accept="image/*,application/pdf"
+                    onChange={(e) => setProjectFile(e.target.files[0] || null)}
+                    className="w-full mt-1 border border-[#D1D5DB] p-1 text-xs focus:outline-[#C76F2B] rounded-none bg-slate-50 font-bold"
+                  />
+                </div>
+
+                {projectFile && (
+                  <div className="p-2 bg-slate-50 border border-[#D1D5DB] flex items-center gap-3 animate-fade-in">
+                    {projectFile.type.startsWith("image/") ? (
+                      <img
+                        src={URL.createObjectURL(projectFile)}
+                        alt="Preview"
+                        className="w-10 h-10 object-cover border border-[#D1D5DB]"
+                      />
+                    ) : (
+                      <div className="w-10 h-10 bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-600 flex-shrink-0">
+                        <FileText size={18} />
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1 text-left">
+                      <p className="text-[10px] font-black text-[#214C55] truncate leading-tight">{projectFile.name}</p>
+                      <p className="text-[9px] text-[#6B7280] font-semibold mt-0.5">{formatFileSize(projectFile.size)}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setProjectFile(null)}
+                      className="p-1 text-[9px] font-bold uppercase tracking-wider text-rose-600 bg-transparent hover:bg-rose-50 border border-rose-200 rounded-none cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                )}
+
                 <div className="flex gap-2 pt-3 justify-end">
                   <button
                     type="button"
@@ -4486,13 +4563,42 @@ export const FacultyDashboard = () => {
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] uppercase font-bold">Upload Proof (optional)</label>
+                  <label className="block text-[10px] uppercase font-bold text-[#214C55]">Upload Proof (optional)</label>
                   <input
+                    key={certFile ? certFile.name : "empty"}
                     type="file"
                     accept="image/*,application/pdf"
+                    onChange={(e) => setCertFile(e.target.files[0] || null)}
                     className="w-full mt-1 border border-[#D1D5DB] p-1 text-xs focus:outline-[#C76F2B] rounded-none bg-slate-50 font-bold"
                   />
                 </div>
+
+                {certFile && (
+                  <div className="p-2 bg-slate-50 border border-[#D1D5DB] flex items-center gap-3 animate-fade-in">
+                    {certFile.type.startsWith("image/") ? (
+                      <img
+                        src={URL.createObjectURL(certFile)}
+                        alt="Preview"
+                        className="w-10 h-10 object-cover border border-[#D1D5DB]"
+                      />
+                    ) : (
+                      <div className="w-10 h-10 bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-600 flex-shrink-0">
+                        <FileText size={18} />
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1 text-left">
+                      <p className="text-[10px] font-black text-[#214C55] truncate leading-tight">{certFile.name}</p>
+                      <p className="text-[9px] text-[#6B7280] font-semibold mt-0.5">{formatFileSize(certFile.size)}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCertFile(null)}
+                      className="p-1 text-[9px] font-bold uppercase tracking-wider text-rose-600 bg-transparent hover:bg-rose-50 border border-rose-200 rounded-none cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                )}
 
                 <div className="flex gap-2 pt-3 justify-end">
                   <button
@@ -4594,13 +4700,42 @@ export const FacultyDashboard = () => {
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] uppercase font-bold">Upload Proof (optional)</label>
+                  <label className="block text-[10px] uppercase font-bold text-[#214C55]">Upload Proof (optional)</label>
                   <input
+                    key={achievementFile ? achievementFile.name : "empty"}
                     type="file"
                     accept="image/*,application/pdf"
+                    onChange={(e) => setAchievementFile(e.target.files[0] || null)}
                     className="w-full mt-1 border border-[#D1D5DB] p-1 text-xs focus:outline-[#C76F2B] rounded-none bg-slate-50 font-bold"
                   />
                 </div>
+
+                {achievementFile && (
+                  <div className="p-2 bg-slate-50 border border-[#D1D5DB] flex items-center gap-3 animate-fade-in">
+                    {achievementFile.type.startsWith("image/") ? (
+                      <img
+                        src={URL.createObjectURL(achievementFile)}
+                        alt="Preview"
+                        className="w-10 h-10 object-cover border border-[#D1D5DB]"
+                      />
+                    ) : (
+                      <div className="w-10 h-10 bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-600 flex-shrink-0">
+                        <FileText size={18} />
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1 text-left">
+                      <p className="text-[10px] font-black text-[#214C55] truncate leading-tight">{achievementFile.name}</p>
+                      <p className="text-[9px] text-[#6B7280] font-semibold mt-0.5">{formatFileSize(achievementFile.size)}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setAchievementFile(null)}
+                      className="p-1 text-[9px] font-bold uppercase tracking-wider text-rose-600 bg-transparent hover:bg-rose-50 border border-rose-200 rounded-none cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                )}
 
                 <div className="flex gap-2 pt-3 justify-end">
                   <button
@@ -5680,7 +5815,7 @@ export const FacultyDashboard = () => {
               message={profileMessage}
               setMessage={setProfileMessage}
               user={user}
-              updateUser={useAuth().updateUser}
+              updateUser={updateUser}
             />
           </div>
         )}
@@ -5898,7 +6033,7 @@ export const FacultyDashboard = () => {
               message={profileMessage}
               setMessage={setProfileMessage}
               user={user}
-              updateUser={useAuth().updateUser}
+              updateUser={updateUser}
             />
           </div>
         ) : (

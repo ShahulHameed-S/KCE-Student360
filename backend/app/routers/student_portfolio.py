@@ -116,6 +116,9 @@ async def get_my_portfolio_customization(
 
     cust = db.query(PortfolioCustomization).filter(PortfolioCustomization.student_id == student.id).first()
 
+    user_profile = getattr(current_user, "user_profile", None)
+    default_location = (user_profile.location if user_profile and user_profile.location else None) or "Coimbatore, Tamil Nadu"
+
     # Pre-populate default fallbacks from user and student tables
     defaults = {
         "hero": {
@@ -124,7 +127,7 @@ async def get_my_portfolio_customization(
             "headline": "AI & DS Student | Java Full Stack Developer | Aspiring AI Engineer",
             "intro": "",
             "avatarInitials": "".join([n[0] for n in student.name.split() if n]).upper()[:2] if student.name else "ST",
-            "location": student.location or "Coimbatore, Tamil Nadu",
+            "location": default_location,
             "cgpa": f"{student.cgpa:.2f}" if student.cgpa is not None else "",
             "showCgpa": True,
             "showEmail": True,

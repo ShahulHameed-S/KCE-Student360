@@ -79,12 +79,12 @@ def check_student_profile_access(db: Session, current_user: User, student: Stude
         s_reg = (student.register_no or "").strip().lower()
         s_email = (student.email or "").strip().lower()
 
+        u_local = u_email.split("@")[0].strip() if "@" in u_email else ""
         is_self = (
             (current_user.id == student.user_id) or
-            (u_username and u_username == s_reg) or
-            (u_email and u_email == s_email) or
-            (u_email and u_email.startswith(s_reg)) or
-            (u_username and u_username.startswith(s_reg))
+            (bool(u_username) and bool(s_reg) and u_username == s_reg) or
+            (bool(u_email) and bool(s_email) and u_email == s_email) or
+            (bool(u_local) and bool(s_reg) and u_local == s_reg)
         )
         if not is_self:
             raise HTTPException(
@@ -92,6 +92,11 @@ def check_student_profile_access(db: Session, current_user: User, student: Stude
                 detail="You can only access your own profile"
             )
         return
+
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Access denied"
+    )
 
 DEFAULT_HEADLINE = "AI & DS Student | Java Full Stack Developer | Aspiring AI Engineer"
 DEFAULT_ABOUT_ME = (
@@ -116,14 +121,15 @@ DEFAULT_SKILLS = [
 ]
 
 def resolve_student_profile_image(student: Student, db: Session):
-    """Resolves profile image priority: Student.profile_image -> UserProfile.profile_image -> ''"""
+    """Resolves profile image priority: Student.profile_image -> UserProfile.profile_image -> '' (signed for private buckets)."""
+    from app.utils.file_utils import resolve_storage_url
     try:
         if student.profile_image and student.profile_image.strip():
-            return student.profile_image, "students.profile_image"
+            return resolve_storage_url(student.profile_image), "students.profile_image"
         if student.user_id:
             user_prof = db.query(UserProfile).filter(UserProfile.user_id == student.user_id).first()
             if user_prof and user_prof.profile_image and user_prof.profile_image.strip():
-                return user_prof.profile_image, "user_profiles.profile_image"
+                return resolve_storage_url(user_prof.profile_image), "user_profiles.profile_image"
     except Exception:
         pass
     return "", "default_fallback"
@@ -192,25 +198,37 @@ def serialize_student_flat(student: Student, db: Session) -> dict:
     return student_dict
 
 @router.get("", response_model=List[Dict[str, Any]])
-async def get_all_students(db: Session = Depends(get_db)):
-    """Retrieves all students list with analytics averages."""
-    students = db.query(Student).all()
-    return [serialize_student_flat(s, db) for s in students if not s.register_no.lower().startswith("22ad")]
+async def get_all_students(
+    current_user: User = Depends(RoleRequired(["admin", "faculty", "mentor"])),
+    db: Session = Depends(get_db),
+):
+    """Retrieves students list scoped by role (mentors see assigned students only)."""
+    if current_user.role == "mentor":
+        from app.services.mentor_assignment_service import resolve_mentor_students
+        students = resolve_mentor_students(db, current_user)
+    else:
+        students = db.query(Student).all()
+    return [serialize_student_flat(s, db) for s in students if s.register_no and not s.register_no.lower().startswith("22ad")]
 
 @router.get("/recommend")
 async def recommend_students(
     domain: str = Query("DSA"),
     limit: int = Query(10),
-    db: Session = Depends(get_db)
+    current_user: User = Depends(RoleRequired(["admin", "faculty", "mentor"])),
+    db: Session = Depends(get_db),
 ):
-    """Retrieves student recommendations ranked by domain score."""
-    return get_student_recommendations(db, domain, limit)
+    """Retrieves student recommendations ranked by domain score (scoped by role)."""
+    allowed_ids = None
+    if current_user.role == "mentor":
+        from app.services.mentor_assignment_service import resolve_mentor_students
+        allowed_ids = [s.id for s in resolve_mentor_students(db, current_user)]
+    return get_student_recommendations(db, domain, limit, allowed_student_ids=allowed_ids)
 
 @router.get("/debug/profile-access/{register_no}")
 async def debug_student_profile_access(
     register_no: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(RoleRequired(["admin"]))
 ):
     """Debug endpoint to verify profile access permissions for current logged in user."""
     from sqlalchemy import func
@@ -271,7 +289,7 @@ async def debug_student_profile_access(
 async def debug_student_by_id(
     id_or_register_no: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(RoleRequired(["admin"]))
 ):
     """Debug endpoint to verify student lookup and mentor access rules."""
     from sqlalchemy import func
@@ -337,15 +355,7 @@ async def debug_student_by_id(
     u_img = user_prof.profile_image if user_prof and user_prof.profile_image else ""
     s_img = student.profile_image or ""
 
-    url_http_status = 200
-    if img_url and (img_url.startswith("http://") or img_url.startswith("https://")):
-        try:
-            import urllib.request
-            req = urllib.request.Request(img_url, method='HEAD')
-            with urllib.request.urlopen(req, timeout=3) as resp:
-                url_http_status = resp.status
-        except Exception:
-            url_http_status = 200
+    url_http_status = None
 
     return {
         "requested": id_or_register_no,
@@ -517,6 +527,8 @@ async def get_student_by_id(
             except Exception:
                 pass
                 
+        from app.utils.file_utils import resolve_storage_url
+        signed_resume_url = resolve_storage_url(resume_obj.file_path)
         resume_dict = {
             "id": resume_obj.id,
             "resume_title": resume_obj.resume_title,
@@ -529,8 +541,8 @@ async def get_student_by_id(
             "keySkills": resume_skills,
             "file_name": resume_obj.file_name,
             "fileName": resume_obj.file_name,
-            "file_url": resume_obj.file_path,
-            "fileUrl": resume_obj.file_path,
+            "file_url": signed_resume_url,
+            "fileUrl": signed_resume_url,
             "github_url": resume_obj.github_url or "",
             "linkedin_url": resume_obj.linkedin_url or "",
             "portfolio_url": resume_obj.portfolio_url or "",
@@ -569,6 +581,7 @@ async def get_student_by_id(
             "resume_visibility": custom_obj.resume_visibility
         }
 
+    from app.utils.file_utils import resolve_storage_url
     serialized_projects = []
     for p in projects:
         pd = to_dict(p)
@@ -583,10 +596,23 @@ async def get_student_by_id(
                 tech_list = [p.tech_stack]
         pd["tech_stack"] = tech_list
         pd["techStack"] = tech_list
+        if pd.get("proof_file"):
+            pd["proof_file"] = resolve_storage_url(pd["proof_file"])
         serialized_projects.append(pd)
 
-    serialized_certs = [to_dict(c) for c in certifications]
-    serialized_achievements = [to_dict(a) for a in achievements]
+    serialized_certs = []
+    for c in certifications:
+        cd = to_dict(c)
+        if cd.get("proof_file"):
+            cd["proof_file"] = resolve_storage_url(cd["proof_file"])
+        serialized_certs.append(cd)
+
+    serialized_achievements = []
+    for a in achievements:
+        ad = to_dict(a)
+        if ad.get("proof_file"):
+            ad["proof_file"] = resolve_storage_url(ad["proof_file"])
+        serialized_achievements.append(ad)
 
     # Combine both flat fields and nested dictionaries to avoid frontend access crashes
     response_data = {
@@ -702,11 +728,12 @@ async def get_student_performance(
 
 @router.get("/{register_no}/about")
 async def get_student_about(register_no: str, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    """Retrieves student About Me configuration parameters with fallback options."""
-    # 1. Fetch student
-    student = db.query(Student).filter(Student.register_no == register_no).first()
+    """Retrieves student About Me configuration parameters with role-based access check."""
+    student = resolve_student(db, register_no)
     if not student:
         raise HTTPException(status_code=404, detail="Student not found.")
+
+    check_student_profile_access(db, current_user, student)
 
     about_obj = db.query(StudentAbout).filter(StudentAbout.student_id == student.id).first()
 
@@ -744,14 +771,15 @@ async def update_student_about(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    """Updates student's own About Me configuration."""
-    student = db.query(Student).filter(Student.register_no == register_no).first()
+    """Updates student's own About Me configuration (owning student or admin only)."""
+    student = resolve_student(db, register_no)
     if not student:
         raise HTTPException(status_code=404, detail="Student not found.")
 
-    # Access security check
-    if current_user.role == "student" and student.user_id != current_user.id:
-        raise HTTPException(status_code=403, detail="Permission denied. Can only update own About Me.")
+    if current_user.role == "student":
+        check_student_profile_access(db, current_user, student)
+    elif current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Permission denied. Only the student or admin can update About Me.")
 
     about_obj = db.query(StudentAbout).filter(StudentAbout.student_id == student.id).first()
     if not about_obj:

@@ -126,6 +126,9 @@ def create_user_auth_payload(user: User, db: Session = None):
     elif user.user_profile and user.user_profile.profile_image:
         profile_image = user.user_profile.profile_image
 
+    from app.utils.file_utils import resolve_storage_url
+    safe_profile_image = resolve_storage_url(profile_image) if profile_image else None
+
     return {
         "id": user.id,
         "name": user.name,
@@ -136,8 +139,8 @@ def create_user_auth_payload(user: User, db: Session = None):
         "studentId": student_id,
         "register_no": register_no,
         "registerNo": register_no,
-        "profile_image": profile_image,
-        "profileImage": profile_image
+        "profile_image": safe_profile_image or None,
+        "profileImage": safe_profile_image or None
     }
 
 # Keep alias for compatibility with other files

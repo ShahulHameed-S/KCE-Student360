@@ -15,10 +15,11 @@ import {
   Settings,
   User,
   FileText,
-  History
+  History,
+  X
 } from "lucide-react";
 
-export const Sidebar = () => {
+export const Sidebar = ({ isOpen, onClose }) => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -282,17 +283,28 @@ export const Sidebar = () => {
   }, [currentPath, userRole]);
 
   return (
-    <aside className="w-64 bg-[#163941] text-[#E5E5E5] h-auto flex flex-col justify-between border-r border-[#D1D5DB]/20 z-20">
+    <aside className={`fixed md:relative inset-y-0 left-0 w-64 bg-[#163941] text-[#E5E5E5] h-full md:h-auto flex flex-col justify-between border-r border-[#D1D5DB]/20 z-40 transform md:transform-none transition-transform duration-300 ease-in-out ${isOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"}`}>
       <div>
         {/* Brand Header Section */}
-        <div className="p-5 flex items-center space-x-3 border-b border-[#214C55]">
-          <div className="p-2 bg-[#C76F2B] text-white">
-            <GraduationCap size={20} />
+        <div className="p-5 flex items-center justify-between border-b border-[#214C55]">
+          <div className="flex items-center space-x-3">
+            <div className="p-2 bg-[#C76F2B] text-white">
+              <GraduationCap size={20} />
+            </div>
+            <div>
+              <h1 className="text-base font-extrabold text-white tracking-wider leading-none">Student360</h1>
+              <p className="text-[9px] text-[#C76F2B] font-extrabold uppercase tracking-widest mt-1">KCE Internal Portal</p>
+            </div>
           </div>
-          <div>
-            <h1 className="text-base font-extrabold text-white tracking-wider leading-none">Student360</h1>
-            <p className="text-[9px] text-[#C76F2B] font-extrabold uppercase tracking-widest mt-1">KCE Internal Portal</p>
-          </div>
+          
+          <button
+            type="button"
+            onClick={onClose}
+            className="md:hidden p-1 text-[#E5E5E5] hover:bg-[#214C55] rounded-none focus:outline-none border border-[#214C55]/60 cursor-pointer"
+            aria-label="Close Sidebar"
+          >
+            <X size={16} />
+          </button>
         </div>
 
         {/* User Context Widget */}
@@ -329,6 +341,7 @@ export const Sidebar = () => {
                 <NavLink
                   key={item.name}
                   to={item.path}
+                  onClick={() => { if (onClose) onClose(); }}
                   className={`flex items-center space-x-3 px-4 py-2.5 text-xs font-extrabold uppercase tracking-wider transition-all rounded-none ${
                     isActive
                       ? "bg-[#C76F2B] text-white border-l-4 border-white"
@@ -362,6 +375,7 @@ export const Sidebar = () => {
                   type="button"
                   onClick={() => {
                     navigate("/dashboard");
+                    if (onClose) onClose();
                     setTimeout(() => {
                       let eventName = "staff-sidebar-action";
                       if (userRole === "admin") eventName = "admin-sidebar-action";

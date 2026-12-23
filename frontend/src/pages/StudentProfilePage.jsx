@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { useParams, Link } from "react-router-dom";
+import { useParams, Link, useNavigate } from "react-router-dom";
 import { studentService } from "../services/studentService";
 import { aiService } from "../services/aiService";
 import { mentorService } from "../services/mentorService";
@@ -33,7 +33,8 @@ import {
   MessageSquare,
   ClipboardList,
   Target,
-  AlertOctagon
+  AlertOctagon,
+  Trophy
 } from "lucide-react";
 import { mockStudents } from "../data/mockStudents";
 import { mockPerformance } from "../data/mockPerformance";
@@ -42,6 +43,7 @@ import { useAuth } from "../hooks/useAuth";
 
 export const StudentProfilePage = () => {
   const params = useParams();
+  const navigate = useNavigate();
   const { user } = useAuth();
   const [student, setStudent] = useState(null);
   const [performance, setPerformance] = useState([]);
@@ -240,7 +242,53 @@ export const StudentProfilePage = () => {
   };
 
   if (loading) {
-    return <LoadingSpinner size="lg" text="Retrieving detailed student profile dossiers..." />;
+    return (
+      <div className="p-6 space-y-6 max-w-7xl mx-auto w-full animate-pulse">
+        {/* Header Section Skeleton */}
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-6 border border-[#D1D5DB]">
+          <div className="flex items-center space-x-4">
+            <div className="w-16 h-16 bg-slate-200"></div>
+            <div className="space-y-2">
+              <div className="h-4 w-48 bg-slate-200"></div>
+              <div className="h-3 w-32 bg-slate-200"></div>
+            </div>
+          </div>
+          <div className="h-8 w-24 bg-slate-200"></div>
+        </div>
+
+        {/* KPI Grid Skeleton */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          {[1, 2, 3, 4].map((i) => (
+            <div key={i} className="bg-white p-4 border border-[#D1D5DB] space-y-2">
+              <div className="h-3 w-16 bg-slate-200"></div>
+              <div className="h-6 w-24 bg-slate-200"></div>
+            </div>
+          ))}
+        </div>
+
+        {/* Graphs Grid Skeleton */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div className="bg-white p-5 border border-[#D1D5DB] space-y-4">
+            <div className="h-4 w-32 bg-slate-200"></div>
+            <div className="h-64 bg-slate-100"></div>
+          </div>
+          <div className="bg-white p-5 border border-[#D1D5DB] space-y-4">
+            <div className="h-4 w-32 bg-slate-200"></div>
+            <div className="h-64 bg-slate-100"></div>
+          </div>
+        </div>
+
+        {/* Table Section Skeleton */}
+        <div className="bg-white p-5 border border-[#D1D5DB] space-y-4">
+          <div className="h-4 w-40 bg-slate-200"></div>
+          <div className="space-y-2">
+            {[1, 2, 3, 4, 5].map((i) => (
+              <div key={i} className="h-10 bg-slate-100 w-full"></div>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
   }
 
   if (error || !student) {
@@ -757,24 +805,32 @@ export const StudentProfilePage = () => {
                 <p className="text-xs text-[#6B7280] font-semibold">Domain-wise proficiency index based on verified tests</p>
               </div>
               <div className="h-64 w-full mt-4">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={chartData} margin={{ top: 10, right: 10, left: -25, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E5E5" />
-                    <XAxis dataKey="name" stroke="#6B7280" fontSize={11} tickLine={false} axisLine={false} />
-                    <YAxis domain={[0, 100]} stroke="#6B7280" fontSize={11} tickLine={false} axisLine={false} />
-                    <Tooltip
-                      cursor={{ fill: "#F7F7F7" }}
-                      contentStyle={{ background: "#163941", border: "1px solid #D1D5DB", color: "#fff", borderRadius: "0px" }}
-                      labelStyle={{ fontWeight: "bold", fontSize: "11px", marginBottom: "4px" }}
-                      itemStyle={{ fontSize: "11px", color: "#F5C542" }}
-                    />
-                    <Bar dataKey="score" radius={[0, 0, 0, 0]}>
-                      {chartData.map((entry, index) => (
-                        <Cell key={`cell-${index}`} fill={barColors[index % barColors.length]} />
-                      ))}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
+                {chartData && chartData.length > 0 ? (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={chartData} margin={{ top: 10, right: 10, left: -25, bottom: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E5E5" />
+                      <XAxis dataKey="name" stroke="#6B7280" fontSize={11} tickLine={false} axisLine={false} />
+                      <YAxis domain={[0, 100]} stroke="#6B7280" fontSize={11} tickLine={false} axisLine={false} />
+                      <Tooltip
+                        cursor={{ fill: "#F7F7F7" }}
+                        contentStyle={{ background: "#163941", border: "1px solid #D1D5DB", color: "#fff", borderRadius: "0px" }}
+                        labelStyle={{ fontWeight: "bold", fontSize: "11px", marginBottom: "4px" }}
+                        itemStyle={{ fontSize: "11px", color: "#F5C542" }}
+                      />
+                      <Bar dataKey="score" radius={[0, 0, 0, 0]}>
+                        {chartData.map((entry, index) => (
+                          <Cell key={`cell-${index}`} fill={barColors[index % barColors.length]} />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                ) : (
+                  <div className="h-full w-full flex flex-col items-center justify-center bg-slate-50 border border-dashed border-[#D1D5DB] p-6 text-center animate-fade-in">
+                    <Trophy className="w-8 h-8 text-[#6B7280]/70 mb-2.5" />
+                    <p className="text-xs font-black uppercase text-[#214C55] tracking-wider">No Competency Data Logged</p>
+                    <p className="text-[10px] text-[#6B7280] font-semibold mt-1">This student does not have any domain proficiency scores logged yet.</p>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -1133,8 +1189,10 @@ export const StudentProfilePage = () => {
                     </AreaChart>
                   </ResponsiveContainer>
                 ) : (
-                  <div className="h-full flex items-center justify-center text-xs text-[#6B7280] font-bold font-sans">
-                    No progression data available.
+                  <div className="h-full w-full flex flex-col items-center justify-center bg-slate-50 border border-dashed border-[#D1D5DB] p-6 text-center animate-fade-in">
+                    <Trophy className="w-8 h-8 text-[#6B7280]/70 mb-2" />
+                    <p className="text-xs font-black uppercase text-[#214C55] tracking-wider">No Assessment Trend Data</p>
+                    <p className="text-[10px] text-[#6B7280] font-semibold mt-1">Submit test scores or complete assessments to generate historical line graphs.</p>
                   </div>
                 )}
               </div>
@@ -1161,23 +1219,31 @@ export const StudentProfilePage = () => {
                       <th className="py-2 px-3 text-center">Mastery level</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#E5E5E5] text-xs font-bold text-[#111827] font-sans">
-                    {domainBreakdown.map((row) => {
-                      const mastery = row.avgScore >= 90 ? "Expert" : row.avgScore >= 80 ? "Proficient" : "Intermediate";
-                      const masteryColor = row.avgScore >= 90 ? "text-emerald-700 bg-emerald-50" : row.avgScore >= 80 ? "text-[#C76F2B] bg-orange-50" : "text-slate-700 bg-slate-50";
-                      return (
-                        <tr key={row.name} className="hover:bg-[#F7F7F7] transition-colors">
-                          <td className="py-2.5 px-3 text-[#214C55] font-black">{row.name}</td>
-                          <td className="py-2.5 px-3 text-center text-slate-500">{row.testCount} logged</td>
-                          <td className="py-2.5 px-3 text-center text-slate-800">{row.avgScore}%</td>
-                          <td className="py-2.5 px-3 text-center">
-                            <span className={`inline-block px-1.5 py-0.5 text-[9px] font-extrabold uppercase border ${masteryColor}`}>
-                              {mastery}
-                            </span>
-                          </td>
-                        </tr>
-                      );
-                    })}
+                   <tbody className="divide-y divide-[#E5E5E5] text-xs font-bold text-[#111827] font-sans">
+                    {domainBreakdown.length > 0 ? (
+                      domainBreakdown.map((row) => {
+                        const mastery = row.avgScore >= 90 ? "Expert" : row.avgScore >= 80 ? "Proficient" : "Intermediate";
+                        const masteryColor = row.avgScore >= 90 ? "text-emerald-700 bg-emerald-50" : row.avgScore >= 80 ? "text-[#C76F2B] bg-orange-50" : "text-slate-700 bg-slate-50";
+                        return (
+                          <tr key={row.name} className="hover:bg-[#F7F7F7] transition-colors">
+                            <td className="py-2.5 px-3 text-[#214C55] font-black">{row.name}</td>
+                            <td className="py-2.5 px-3 text-center text-slate-500">{row.testCount} logged</td>
+                            <td className="py-2.5 px-3 text-center text-slate-800">{row.avgScore}%</td>
+                            <td className="py-2.5 px-3 text-center">
+                              <span className={`inline-block px-1.5 py-0.5 text-[9px] font-extrabold uppercase border ${masteryColor}`}>
+                                {mastery}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    ) : (
+                      <tr>
+                        <td colSpan={4} className="py-8 text-center text-xs text-[#6B7280] font-semibold uppercase tracking-wider">
+                          No domain performance scores logged.
+                        </td>
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               </div>

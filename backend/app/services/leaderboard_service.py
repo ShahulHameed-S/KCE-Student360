@@ -106,7 +106,9 @@ def get_leaderboard_data(db: Session, domain: str = "Overall", current_user: Use
             if domain_score is not None:
                 has_scores = True
 
-        profile_image = student.profile_image or profile_image_map.get(student.user_id, "")
+        from app.utils.file_utils import resolve_storage_url
+        raw_profile_image = student.profile_image or profile_image_map.get(student.user_id, "")
+        profile_image = resolve_storage_url(raw_profile_image) if raw_profile_image else ""
         ext_url = custom_map.get(student.id, "")
         port_urls = build_portfolio_urls(student.register_no, ext_url)
 

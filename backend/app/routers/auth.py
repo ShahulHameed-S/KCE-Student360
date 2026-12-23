@@ -1,18 +1,23 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 from app.dependencies import get_db, get_current_active_user
 from app.models.user import User
 from app.schemas.auth import LoginRequest, TokenResponse, UserAuthResponse, RefreshTokenRequest, ForgotPasswordRequest, VerifyOtpRequest, ResetPasswordRequest
 from app.services.auth_service import authenticate_user, create_user_auth_payload
 from app.utils.security import create_access_token, create_refresh_token, decode_token
+from app.utils.rate_limit import enforce_rate_limit, get_client_ip
 from app.utils.response_utils import error_response
 
 router = APIRouter()
 
 @router.post("/login", response_model=TokenResponse)
-async def login(payload: LoginRequest, db: Session = Depends(get_db)):
+async def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
     """Authenticates the user and returns access/refresh JWT tokens."""
     import time
+    ip = get_client_ip(request)
+    ident_key = (payload.email or "").strip().lower()[:128]
+    enforce_rate_limit(f"login_ip:{ip}", max_requests=30, window_seconds=60)
+    enforce_rate_limit(f"login_id:{ip}:{ident_key}", max_requests=10, window_seconds=60)
     start = time.time()
     user = authenticate_user(db, payload.email, payload.password)
     if not user:
@@ -136,21 +141,51 @@ async def logout():
         "message": "Logged out successfully"
     }
 
+def _check_otp_self_service_enabled():
+    """Dynamically enforces OTP_SELF_SERVICE_ENABLED (and prod sandbox sender block) across ALL 3 OTP endpoints."""
+    import os
+    from app.config import settings
+    env = (os.environ.get("ENVIRONMENT") or getattr(settings, "ENVIRONMENT", "development") or "development").strip().lower()
+    is_prod_env = (env == "production")
+
+    raw_flag = os.environ.get("OTP_SELF_SERVICE_ENABLED")
+    if raw_flag is None:
+        raw_flag = str(getattr(settings, "OTP_SELF_SERVICE_ENABLED", True))
+    otp_enabled = raw_flag.strip().lower() in ("true", "1", "yes", "on")
+
+    provider = (os.environ.get("EMAIL_PROVIDER") or getattr(settings, "EMAIL_PROVIDER", "resend") or "resend").strip().lower()
+    from_email = (os.environ.get("RESEND_FROM_EMAIL") or getattr(settings, "RESEND_FROM_EMAIL", "onboarding@resend.dev") or "").strip().lower()
+    sandbox_blocked = is_prod_env and (provider != "smtp" and from_email.endswith("@resend.dev"))
+
+    if not otp_enabled or sandbox_blocked:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Self-service password reset is temporarily unavailable pending verified email configuration. Please contact your administrator for account recovery."
+        )
+
+
 @router.post("/forgot-password")
-async def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(get_db)):
+async def forgot_password(payload: ForgotPasswordRequest, request: Request, db: Session = Depends(get_db)):
     """
     Step 1 of forgot password. Looks up user by register no or email.
     Generates OTP, hashes it, saves to DB, sends OTP email, and logs action.
     """
+    import os
     import random
     from datetime import datetime, timedelta
+    from app.config import settings
     from app.models.otp_models import PasswordResetOTP, PasswordResetLog
     from app.models.student import Student
     from app.services.email_service import send_otp_email
     from app.utils.security import get_password_hash
     from sqlalchemy import func
 
+    ip = get_client_ip(request)
     identifier = payload.email_or_register_no.strip()
+    enforce_rate_limit(f"fp_ip:{ip}", max_requests=10, window_seconds=300)
+    enforce_rate_limit(f"fp_id:{ip}:{identifier.lower()[:128]}", max_requests=5, window_seconds=300)
+
+    _check_otp_self_service_enabled()
     if not identifier:
         raise HTTPException(status_code=404, detail="No account found for this register number or email.")
 
@@ -173,12 +208,20 @@ async def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(
         student = db.query(Student).filter(func.lower(Student.register_no) == identifier.lower()).first()
         if student:
             user = db.query(User).filter(User.id == student.user_id).first()
+            if not user and student.email:
+                user = db.query(User).filter(func.lower(User.email) == student.email.lower()).first()
+            if not user:
+                user = db.query(User).filter(func.lower(User.username) == student.register_no.lower()).first()
             
     # 4. students.register_no == local_part case-insensitive
     if not user and local_part:
         student = db.query(Student).filter(func.lower(Student.register_no) == local_part.lower()).first()
         if student:
             user = db.query(User).filter(User.id == student.user_id).first()
+            if not user and student.email:
+                user = db.query(User).filter(func.lower(User.email) == student.email.lower()).first()
+            if not user:
+                user = db.query(User).filter(func.lower(User.username) == student.register_no.lower()).first()
 
     if not user:
         # Log failure securely
@@ -304,7 +347,9 @@ async def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(
 
     import os
     from app.config import settings
-    demo_email = os.environ.get("DEMO_OTP_EMAIL") or getattr(settings, "DEMO_OTP_EMAIL", None)
+    demo_email = None
+    if (settings.ENVIRONMENT or "development").lower() != "production":
+        demo_email = os.environ.get("DEMO_OTP_EMAIL") or getattr(settings, "DEMO_OTP_EMAIL", None)
     if demo_email:
         return {
             "success": True,
@@ -319,7 +364,7 @@ async def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(
     }
 
 @router.post("/verify-reset-otp")
-async def verify_reset_otp(payload: VerifyOtpRequest, db: Session = Depends(get_db)):
+async def verify_reset_otp(payload: VerifyOtpRequest, request: Request, db: Session = Depends(get_db)):
     """
     Step 2 of forgot password. Verifies 6-digit OTP, increments attempts on failure,
     and returns a short-lived reset token with purpose claim.
@@ -332,8 +377,13 @@ async def verify_reset_otp(payload: VerifyOtpRequest, db: Session = Depends(get_
     from jose import jwt
     from app.config import settings
 
+    ip = get_client_ip(request)
     identifier = payload.email_or_register_no.strip()
     otp = payload.otp.strip()
+    enforce_rate_limit(f"votp_ip:{ip}", max_requests=20, window_seconds=300)
+    enforce_rate_limit(f"votp_id:{ip}:{identifier.lower()[:128]}", max_requests=10, window_seconds=300)
+
+    _check_otp_self_service_enabled()
 
     if not identifier or not otp:
         raise HTTPException(status_code=400, detail="Identifier and OTP are required")
@@ -357,12 +407,20 @@ async def verify_reset_otp(payload: VerifyOtpRequest, db: Session = Depends(get_
         student = db.query(Student).filter(func.lower(Student.register_no) == identifier.lower()).first()
         if student:
             user = db.query(User).filter(User.id == student.user_id).first()
+            if not user and student.email:
+                user = db.query(User).filter(func.lower(User.email) == student.email.lower()).first()
+            if not user:
+                user = db.query(User).filter(func.lower(User.username) == student.register_no.lower()).first()
             
     # 4. students.register_no == local_part case-insensitive
     if not user and local_part:
         student = db.query(Student).filter(func.lower(Student.register_no) == local_part.lower()).first()
         if student:
             user = db.query(User).filter(User.id == student.user_id).first()
+            if not user and student.email:
+                user = db.query(User).filter(func.lower(User.email) == student.email.lower()).first()
+            if not user:
+                user = db.query(User).filter(func.lower(User.username) == student.register_no.lower()).first()
 
     if not user:
         raise HTTPException(status_code=404, detail="No account found for this register number or email.")
@@ -427,13 +485,14 @@ async def verify_reset_otp(payload: VerifyOtpRequest, db: Session = Depends(get_
             raise HTTPException(status_code=400, detail="Too many failed attempts. Please request a new code.")
         raise HTTPException(status_code=400, detail="Invalid OTP")
 
-    # Generate a secure short-lived reset token with specific purpose claim
+    # Generate a secure short-lived single-use reset token bound to otp_id
     expire = datetime.utcnow() + timedelta(minutes=15)
     token_data = {
         "sub": str(user.id),
         "email": user.email,
         "purpose": "password_reset",
         "type": "reset",
+        "otp_id": db_otp.id,
         "exp": expire
     }
     reset_token = jwt.encode(token_data, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
@@ -456,7 +515,7 @@ async def verify_reset_otp(payload: VerifyOtpRequest, db: Session = Depends(get_
     }
 
 @router.post("/reset-password")
-async def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db)):
+async def reset_password(payload: ResetPasswordRequest, request: Request, db: Session = Depends(get_db)):
     """
     Step 3 of forgot password. Validates reset token, ensures purpose matches,
     updates user password hash, and marks database OTP as used.
@@ -465,6 +524,17 @@ async def reset_password(payload: ResetPasswordRequest, db: Session = Depends(ge
     from app.models.otp_models import PasswordResetOTP, PasswordResetLog
     from app.utils.security import get_password_hash, decode_token
     from jose import JWTError
+
+    ip = get_client_ip(request)
+    enforce_rate_limit(f"rst_ip:{ip}", max_requests=10, window_seconds=300)
+
+    _check_otp_self_service_enabled()
+
+    if not payload.new_password or len(payload.new_password) < 8 or payload.new_password.lower() == "password123!":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Password must be at least 8 characters and not a predictable default."
+        )
 
     try:
         token_data = decode_token(payload.reset_token)
@@ -505,18 +575,71 @@ async def reset_password(payload: ResetPasswordRequest, db: Session = Depends(ge
             detail="User not found"
         )
 
-    # Hash new password
+    # Enforce single-use reset token strictly bound to an active, unused, unexpired OTP row
+    otp_id = token_data.get("otp_id")
+    if otp_id is None:
+        log = PasswordResetLog(
+            user_id=user.id,
+            email=user.email,
+            register_no=user.username if user.role == "student" else None,
+            role=user.role,
+            action="otp_password_reset_failure",
+            status="failure",
+            message="Legacy reset token without otp_id rejected"
+        )
+        db.add(log)
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Reset token is invalid or expired"
+        )
+    try:
+        otp_id_int = int(otp_id)
+    except (TypeError, ValueError):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Reset token is invalid or expired"
+        )
+
+    now = datetime.utcnow()
+    otp_query = db.query(PasswordResetOTP).filter(
+        PasswordResetOTP.user_id == user.id,
+        PasswordResetOTP.id == otp_id_int,
+        PasswordResetOTP.is_used == False,
+        PasswordResetOTP.expires_at > now,
+    )
+
+    consumed = otp_query.update(
+        {"is_used": True, "used_at": now},
+        synchronize_session=False,
+    )
+    if consumed == 0:
+        log = PasswordResetLog(
+            user_id=user.id,
+            email=user.email,
+            register_no=user.username if user.role == "student" else None,
+            role=user.role,
+            action="otp_password_reset_failure",
+            status="failure",
+            message="Reset token replay or expired OTP rejected"
+        )
+        db.add(log)
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Reset token has already been used or expired"
+        )
+
+    # Hash new password and invalidate any remaining unused OTPs for this user
     hashed_password = get_password_hash(payload.new_password)
     user.password_hash = hashed_password
-    
-    # Mark user's active OTP as used
     db.query(PasswordResetOTP).filter(
         PasswordResetOTP.user_id == user.id,
         PasswordResetOTP.is_used == False
     ).update({
         "is_used": True,
-        "used_at": datetime.utcnow()
-    })
+        "used_at": now
+    }, synchronize_session=False)
     
     log = PasswordResetLog(
         user_id=user.id,

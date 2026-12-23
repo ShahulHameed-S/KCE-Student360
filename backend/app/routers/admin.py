@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 from typing import Dict, Any, List, Optional
 import io
 import csv
+import secrets
 import openpyxl
 
 from app.dependencies import get_db, RoleRequired
@@ -18,14 +19,18 @@ from app.schemas.score import UploadScoresResponse
 router = APIRouter()
 
 @router.get("/overview")
-async def get_admin_overview():
-    """Skeleton route for retrieving administrative system overview statistics."""
+async def get_admin_overview(
+    current_user: User = Depends(RoleRequired(["admin"])),
+    db: Session = Depends(get_db),
+):
+    """Retrieves administrative system overview statistics (admin only)."""
+    from app.models.score import AssessmentScore
     return {
-        "total_students": 0,
-        "total_faculty": 0,
-        "total_mentors": 0,
-        "total_users": 0,
-        "total_scores_uploaded": 0
+        "total_students": db.query(Student).count(),
+        "total_faculty": db.query(User).filter(User.role == "faculty").count(),
+        "total_mentors": db.query(User).filter(User.role == "mentor").count(),
+        "total_users": db.query(User).count(),
+        "total_scores_uploaded": db.query(AssessmentScore).count(),
     }
 
 @router.get("/counts")
@@ -267,15 +272,15 @@ async def admin_get_mentors(
 
 
 @router.post("/mentors")
-async def admin_create_mentor(payload: Dict[str, Any]):
+async def admin_create_mentor(payload: Dict[str, Any], current_user: User = Depends(RoleRequired(["admin"]))):
     return {"success": True}
 
 @router.put("/mentors/{id}")
-async def admin_update_mentor(id: int, payload: Dict[str, Any]):
+async def admin_update_mentor(id: int, payload: Dict[str, Any], current_user: User = Depends(RoleRequired(["admin"]))):
     return {"success": True}
 
 @router.delete("/mentors/{id}")
-async def admin_delete_mentor(id: int):
+async def admin_delete_mentor(id: int, current_user: User = Depends(RoleRequired(["admin"]))):
     return {"success": True}
 
 
@@ -308,29 +313,29 @@ async def admin_get_users(
     return result
 
 @router.post("/users")
-async def admin_create_user(payload: Dict[str, Any]):
+async def admin_create_user(payload: Dict[str, Any], current_user: User = Depends(RoleRequired(["admin"]))):
     return {"success": True}
 
 @router.put("/users/{id}")
-async def admin_update_user(id: int, payload: Dict[str, Any]):
+async def admin_update_user(id: int, payload: Dict[str, Any], current_user: User = Depends(RoleRequired(["admin"]))):
     return {"success": True}
 
 @router.delete("/users/{id}")
-async def admin_delete_user(id: int):
+async def admin_delete_user(id: int, current_user: User = Depends(RoleRequired(["admin"]))):
     return {"success": True}
 
 
 # Mentor Assignments CRUD
 @router.get("/mentor-assignments")
-async def admin_get_assignments():
+async def admin_get_assignments(current_user: User = Depends(RoleRequired(["admin"]))):
     return []
 
 @router.post("/mentor-assignments")
-async def admin_create_assignment(payload: Dict[str, Any]):
+async def admin_create_assignment(payload: Dict[str, Any], current_user: User = Depends(RoleRequired(["admin"]))):
     return {"success": True}
 
 @router.delete("/mentor-assignments/{id}")
-async def admin_delete_assignment(id: int):
+async def admin_delete_assignment(id: int, current_user: User = Depends(RoleRequired(["admin"]))):
     return {"success": True}
 
 
@@ -431,7 +436,13 @@ async def upload_students(
     skipped = 0
     errors_list = []
     
-    hashed_default_password = get_password_hash("Password123!")
+    # Never reuse a predictable default password; generate unique random temporary passwords per NEW user.
+    def _resolve_new_user_password_hash(raw_pw: str):
+        if raw_pw and raw_pw != "None":
+            if len(raw_pw) < 8 or raw_pw.lower() == "password123!":
+                raise ValueError("Custom password must be at least 8 characters and not a predictable default.")
+            return get_password_hash(raw_pw)
+        return get_password_hash(secrets.token_urlsafe(24))
     
     for idx, row in enumerate(rows[1:], start=2):
         if not any(row):
@@ -443,6 +454,8 @@ async def upload_students(
             name_idx = col_mapping["name"]
             
             register_no = str(row[reg_idx]).strip() if (reg_idx < len(row) and row[reg_idx] is not None) else ""
+            if register_no.endswith(".0"):
+                register_no = register_no[:-2].strip()
             name = str(row[name_idx]).strip() if (name_idx < len(row) and row[name_idx] is not None) else ""
             
             if not register_no or register_no == "None":
@@ -474,11 +487,7 @@ async def upload_students(
             
             password_idx = col_mapping.get("password")
             custom_password = str(row[password_idx]).strip() if (password_idx is not None and password_idx < len(row) and row[password_idx] is not None) else ""
-            
-            if custom_password and custom_password != "None":
-                hashed_user_password = get_password_hash(custom_password)
-            else:
-                hashed_user_password = hashed_default_password
+            hashed_user_password = None
             
             with db.begin_nested():
                 from sqlalchemy import func, and_
@@ -498,6 +507,7 @@ async def upload_students(
                     ).first()
                 
                 if not user:
+                    hashed_user_password = _resolve_new_user_password_hash(custom_password)
                     user = User(
                         username=register_no,
                         email=email,
@@ -653,7 +663,8 @@ async def upload_students(
         "inserted": inserted,
         "updated": updated,
         "skipped": skipped,
-        "errors": errors_list
+        "errors": errors_list,
+        "onboarding_note": "New accounts created without a custom password received unique random temporary passwords. Existing user passwords were not changed. Onboard new users via Forgot Password (OTP) once verified email delivery is enabled, or via individual admin password reset."
     }
 
 
@@ -693,8 +704,13 @@ async def upload_faculty(
     updated = 0
     skipped = 0
     errors_list = []
-    
-    hashed_default_password = get_password_hash("Password123!")
+
+    def _resolve_new_faculty_password_hash(raw_pw: str):
+        if raw_pw and raw_pw != "None":
+            if len(raw_pw) < 8 or raw_pw.lower() == "password123!":
+                raise ValueError("Custom password must be at least 8 characters and not a predictable default.")
+            return get_password_hash(raw_pw)
+        return get_password_hash(secrets.token_urlsafe(24))
     
     for idx, row in enumerate(rows[1:], start=2):
         if not any(row):
@@ -730,11 +746,6 @@ async def upload_faculty(
             password_idx = col_mapping.get("password")
             custom_password = str(row[password_idx]).strip() if (password_idx is not None and password_idx < len(row) and row[password_idx] is not None) else ""
             
-            if custom_password and custom_password != "None":
-                hashed_user_password = get_password_hash(custom_password)
-            else:
-                hashed_user_password = hashed_default_password
-            
             with db.begin_nested():
                 user = db.query(User).filter(User.email == email).first()
                 if user:
@@ -760,6 +771,7 @@ async def upload_faculty(
                     db.flush()
                     updated += 1
                 else:
+                    hashed_user_password = _resolve_new_faculty_password_hash(custom_password)
                     user = User(
                         username=email,
                         email=email,
@@ -815,7 +827,8 @@ async def upload_faculty(
         "inserted": inserted,
         "updated": updated,
         "skipped": skipped,
-        "errors": errors_list
+        "errors": errors_list,
+        "onboarding_note": "New accounts created without a custom password received unique random temporary passwords. Existing user passwords were not changed. Onboard new users via Forgot Password (OTP) once verified email delivery is enabled, or via individual admin password reset."
     }
 
 
@@ -857,8 +870,13 @@ async def upload_mentors(
     updated = 0
     skipped = 0
     errors_list = []
-    
-    hashed_default_password = get_password_hash("Password123!")
+
+    def _resolve_new_mentor_password_hash(raw_pw: str):
+        if raw_pw and raw_pw != "None":
+            if len(raw_pw) < 8 or raw_pw.lower() == "password123!":
+                raise ValueError("Custom password must be at least 8 characters and not a predictable default.")
+            return get_password_hash(raw_pw)
+        return get_password_hash(secrets.token_urlsafe(24))
     
     for idx, row in enumerate(rows[1:], start=2):
         if not any(row):
@@ -894,11 +912,6 @@ async def upload_mentors(
             password_idx = col_mapping.get("password")
             custom_password = str(row[password_idx]).strip() if (password_idx is not None and password_idx < len(row) and row[password_idx] is not None) else ""
             
-            if custom_password and custom_password != "None":
-                hashed_user_password = get_password_hash(custom_password)
-            else:
-                hashed_user_password = hashed_default_password
-            
             with db.begin_nested():
                 user = db.query(User).filter(User.email == email).first()
                 if user:
@@ -925,6 +938,7 @@ async def upload_mentors(
                     db.flush()
                     updated += 1
                 else:
+                    hashed_user_password = _resolve_new_mentor_password_hash(custom_password)
                     user = User(
                         username=email,
                         email=email,
@@ -1002,7 +1016,8 @@ async def upload_mentors(
         "inserted": inserted,
         "updated": updated,
         "skipped": skipped,
-        "errors": errors_list
+        "errors": errors_list,
+        "onboarding_note": "New accounts created without a custom password received unique random temporary passwords. Existing user passwords were not changed. Onboard new users via Forgot Password (OTP) once verified email delivery is enabled, or via individual admin password reset."
     }
 
 
@@ -1417,6 +1432,7 @@ async def admin_debug_mentor_assignments(
 async def admin_debug_mentor_student_access(
     mentor_email: str,
     register_no: str,
+    current_user: User = Depends(RoleRequired(["admin"])),
     db: Session = Depends(get_db)
 ):
     """Debug endpoint to inspect mentor student access status and assignment row resolution."""
@@ -1482,9 +1498,17 @@ async def admin_upload_scores(
     current_user: User = Depends(RoleRequired(["admin", "faculty", "mentor"])),
     db: Session = Depends(get_db)
 ):
-    """Admin score upload handler alias."""
+    """Score upload handler alias with strict mentor-assignment scoping."""
+    allowed_student_ids = None
+    if current_user.role == "mentor":
+        from app.services.mentor_assignment_service import resolve_mentor_students
+        allowed_student_ids = [s.id for s in resolve_mentor_students(db, current_user)]
+    from app.services.upload_service import process_scores_excel
     file_bytes = await file.read()
-    return process_scores_excel(db, file_bytes, current_user.id)
+    report = process_scores_excel(db, file_bytes, current_user.id, allowed_student_ids)
+    from app.services.cache_service import invalidate_all_caches
+    invalidate_all_caches()
+    return report
 
 
 @router.post("/students/{register_no}/reset-password")
@@ -1654,7 +1678,8 @@ async def update_student_register_emails(
     Checks for duplicates/conflicts first and skips them, reporting conflicts.
     """
     from app.models.student import Student
-    from app.models.user import User, UserProfile
+    from app.models.user import User
+    from app.models.profile import UserProfile
     from sqlalchemy import func
     
     # 1. Fetch all students

@@ -29,10 +29,6 @@ const getRowScore = (row) => {
 export const FacultyChatbot = () => {
   const { user } = useAuth();
   const [isOpen, setIsOpen] = useState(false);
-
-  if (user?.role === "student") {
-    return null;
-  }
   const [messages, setMessages] = useState([
     {
       id: "welcome",
@@ -59,6 +55,10 @@ export const FacultyChatbot = () => {
       messagesEndRef.current.scrollIntoView({ behavior: "smooth" });
     }
   }, [messages]);
+
+  if (user?.role === "student") {
+    return null;
+  }
 
   const handleSend = async (textToSend) => {
     const trimmed = textToSend?.trim() || inputText.trim();

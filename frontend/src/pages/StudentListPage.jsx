@@ -203,7 +203,44 @@ export const StudentListPage = () => {
   ];
 
   if (loading) {
-    return <LoadingSpinner size="lg" text="Loading student data bank indexes..." />;
+    return (
+      <div className="p-6 space-y-6 max-w-7xl mx-auto w-full animate-pulse">
+        {/* Header Skeleton */}
+        <div className="flex justify-between items-center">
+          <div className="space-y-2">
+            <div className="h-5 w-48 bg-slate-200"></div>
+            <div className="h-3 w-64 bg-slate-200"></div>
+          </div>
+          <div className="h-8 w-32 bg-slate-200"></div>
+        </div>
+
+        {/* Filters Panel Skeleton */}
+        <div className="bg-white p-4 border border-[#D1D5DB] flex flex-wrap gap-3">
+          {[1, 2, 3, 4].map((i) => (
+            <div key={i} className="h-8 w-32 bg-slate-100 flex-1"></div>
+          ))}
+        </div>
+
+        {/* Grid List Skeleton */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          {[1, 2, 3, 4, 5, 6].map((i) => (
+            <div key={i} className="bg-white p-5 border border-[#D1D5DB] space-y-4">
+              <div className="flex items-center space-x-3">
+                <div className="w-10 h-10 bg-slate-200"></div>
+                <div className="space-y-1.5 flex-1">
+                  <div className="h-3.5 bg-slate-200 w-3/4"></div>
+                  <div className="h-2.5 bg-slate-200 w-1/2"></div>
+                </div>
+              </div>
+              <div className="space-y-2">
+                <div className="h-3 bg-slate-100 w-full"></div>
+                <div className="h-3 bg-slate-100 w-5/6"></div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
   }
 
   if (error) {

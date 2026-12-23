@@ -91,6 +91,9 @@ async def get_portfolio_customization(
     if not student:
         raise HTTPException(status_code=404, detail="Student not found.")
 
+    from app.routers.students import check_student_profile_access
+    check_student_profile_access(db, current_user, student)
+
     cust = db.query(PortfolioCustomization).filter(PortfolioCustomization.student_id == student.id).first()
     if not cust:
         from app.utils.url_utils import build_portfolio_urls
@@ -151,9 +154,15 @@ async def update_portfolio_customization(
     if not student:
         raise HTTPException(status_code=404, detail="Student not found.")
 
-    # Access security check
-    if current_user.role == "student" and student.user_id != current_user.id:
-        raise HTTPException(status_code=403, detail="Permission denied. Can only customize own portfolio.")
+    # Access security check: owning student or admin only
+    if current_user.role == "student":
+        from app.routers.students import check_student_profile_access
+        check_student_profile_access(db, current_user, student)
+    elif current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Permission denied. Only the student or admin can customize this portfolio.")
+
+    from app.routers.students import check_student_profile_access
+    check_student_profile_access(db, current_user, student)
 
     cust = db.query(PortfolioCustomization).filter(PortfolioCustomization.student_id == student.id).first()
     if not cust:

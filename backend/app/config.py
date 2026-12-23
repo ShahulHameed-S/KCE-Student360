@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     SUPABASE_ANON_KEY: Optional[str] = Field(default=None, description="Supabase anonymous key")
     SUPABASE_SERVICE_ROLE_KEY: Optional[str] = Field(default=None, description="Supabase service role key")
     SUPABASE_STORAGE_BUCKET: str = Field(default="student360-uploads", description="Supabase Storage bucket name")
+    SUPABASE_PRIVATE_STUDENT_BUCKET: bool = Field(default=True, description="Treat student360-uploads as private and issue signed URLs")
+    SIGNED_URL_EXPIRE_SECONDS: int = Field(default=300, description="Short-lived signed URL expiry in seconds")
     
     SECRET_KEY: str = Field(default="change-this-secret-key-for-production-use", description="JWT secret key")
     ALGORITHM: str = Field(default="HS256", description="JWT signature algorithm")
@@ -27,6 +29,10 @@ class Settings(BaseSettings):
     
     # SMTP / Email Config
     ENVIRONMENT: str = Field(default="development", description="Deployment environment")
+    MAINTENANCE_MODE: str = Field(default="false", description="Fail-closed maintenance gate (true/false)")
+    MAINTENANCE_BYPASS_SECRET: Optional[str] = Field(default=None, description="Separate >=32-char secret for maintenance bypass header")
+    ALLOW_STARTUP_DDL: bool = Field(default=False, description="Allow startup create_all/ALTER TABLE in production")
+    OTP_SELF_SERVICE_ENABLED: bool = Field(default=True, description="Enable self-service forgot-password OTP endpoint")
     SMTP_HOST: Optional[str] = Field(default=None, description="SMTP host")
     SMTP_PORT: Optional[int] = Field(default=None, description="SMTP port")
     SMTP_USER: Optional[str] = Field(default=None, description="SMTP user")

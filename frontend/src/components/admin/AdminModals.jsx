@@ -2517,13 +2517,13 @@ export const BulkUploadModal = ({ isOpen, onClose, type, onUploadSuccess }) => {
 
   const getTemplateInfo = () => {
     if (type === "students") {
-      return "Required columns: register_no, name. Default password: Password123!";
+      return "Required columns: register_no, name. Blank passwords receive unique random temporary passwords (onboard via Forgot Password or admin reset).";
     }
     if (type === "faculty") {
-      return "Required columns: name. Default password: Password123!";
+      return "Required columns: name. Blank passwords receive unique random temporary passwords (onboard via Forgot Password or admin reset).";
     }
     if (type === "mentors") {
-      return "Required columns: name. Default password: Password123!";
+      return "Required columns: name. Blank passwords receive unique random temporary passwords (onboard via Forgot Password or admin reset).";
     }
     return "";
   };

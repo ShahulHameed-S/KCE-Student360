@@ -46,7 +46,8 @@ def normalize_section(sec: str) -> str:
             s = parts[-1]
     return s
 
-from app.services.mentor_assignment_service import get_assigned_student_ids, resolve_mentor_students
+from app.services.mentor_assignment_service import get_assigned_student_ids, resolve_mentor_students, can_mentor_access_student
+from app.utils.file_utils import resolve_storage_url
 
 def build_unified_approval_item(item, item_type: str) -> dict:
     """Helper to convert projects/certs/achievements to a unified approval item dictionary."""
@@ -57,8 +58,10 @@ def build_unified_approval_item(item, item_type: str) -> dict:
     elif item_type == "achievement":
         display_type = "Achievement"
 
-    # Handle proof links
-    proof_link = getattr(item, "proof_file", None)
+    # Handle proof links (sign private Storage files)
+    raw_proof_file = getattr(item, "proof_file", None) or ""
+    signed_proof_file = resolve_storage_url(raw_proof_file) if raw_proof_file else ""
+    proof_link = signed_proof_file
     if not proof_link:
         proof_link = getattr(item, "certificate_link", None)
     if not proof_link:
@@ -84,8 +87,8 @@ def build_unified_approval_item(item, item_type: str) -> dict:
         "created_at": item.created_at.isoformat() if item.created_at else "",
         "submitted_date": sub_date,
         "proof_link": proof_link or "",
-        "proof_file": item.proof_file or "",
-        "proofFile": item.proof_file or "",
+        "proof_file": signed_proof_file,
+        "proofFile": signed_proof_file,
         "feedback": item.mentor_feedback or "",
         "mentor_feedback": item.mentor_feedback or "",
         "mentorFeedback": item.mentor_feedback or "",
@@ -140,9 +143,9 @@ async def get_pending_submissions(
     student_ids = None
     if current_user.role == "mentor":
         assigned_ids = get_assigned_student_ids(db, current_user.id)
-        # If mentor assignments exist, filter. Otherwise, return all for demo convenience.
-        if assigned_ids:
-            student_ids = assigned_ids
+        if not assigned_ids:
+            return []
+        student_ids = assigned_ids
 
     return query_submissions(db, student_ids=student_ids, status_filter="Pending")
 
@@ -155,8 +158,9 @@ async def get_all_approvals(
     student_ids = None
     if current_user.role == "mentor":
         assigned_ids = get_assigned_student_ids(db, current_user.id)
-        if assigned_ids:
-            student_ids = assigned_ids
+        if not assigned_ids:
+            return []
+        student_ids = assigned_ids
 
     return query_submissions(db, student_ids=student_ids)
 
@@ -211,6 +215,13 @@ async def review_submission(
             detail=f"Submission with ID {payload.id} not found."
         )
 
+    # Enforce explicit mentor-student assignment authorization
+    if not can_mentor_access_student(db, current_user, item.student_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not assigned to review submissions for this student."
+        )
+
     # 1. Update review properties
     item.status = status_val
     item.mentor_feedback = payload.feedback or ""
@@ -262,10 +273,11 @@ async def get_mentor_students(
             # Use preloaded relationship
             analytics = s.analytics
             
-            # Safe profile image resolution from preloaded relationship
-            img_url = s.profile_image or ""
-            if not img_url and s.user and s.user.user_profile:
-                img_url = s.user.user_profile.profile_image or ""
+            # Safe profile image resolution from preloaded relationship (signed for private buckets)
+            raw_img_url = s.profile_image or ""
+            if not raw_img_url and s.user and s.user.user_profile:
+                raw_img_url = s.user.user_profile.profile_image or ""
+            img_url = resolve_storage_url(raw_img_url) if raw_img_url else ""
 
             # Safe external portfolio URL resolution from preloaded relationship
             ext_url = ""

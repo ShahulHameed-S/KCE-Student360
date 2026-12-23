@@ -12,6 +12,8 @@ export const DashboardLayout = () => {
   const location = useLocation();
   const [dateTimeStr, setDateTimeStr] = useState("");
 
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
   // Update date/time dynamically every second
   useEffect(() => {
     const tick = () => {
@@ -33,6 +35,11 @@ export const DashboardLayout = () => {
     const interval = setInterval(tick, 60000); // 1-minute is sufficient and clean for layout ticker
     return () => clearInterval(interval);
   }, []);
+
+  // Close sidebar automatically on navigation
+  useEffect(() => {
+    setSidebarOpen(false);
+  }, [location.pathname]);
 
   if (loading) {
     return (
@@ -101,14 +108,22 @@ export const DashboardLayout = () => {
       </header>
 
       {/* Main Layout Body wrapper */}
-      <div className="flex-1 flex min-h-0">
+      <div className="flex-1 flex min-h-0 relative">
+        {/* Backdrop overlay for mobile */}
+        {sidebarOpen && (
+          <div
+            onClick={() => setSidebarOpen(false)}
+            className="fixed inset-0 bg-[#111827]/40 z-30 md:hidden transition-opacity duration-300"
+          />
+        )}
+
         {/* Sidebar Navigation */}
-        <Sidebar />
+        <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
 
         {/* Content Area */}
         <div className="flex-1 flex flex-col min-w-0 bg-[#F7F7F7]">
           {/* Subpage Header Navbar */}
-          <Navbar title={getPageTitle(location.pathname)} />
+          <Navbar title={getPageTitle(location.pathname)} onMenuToggle={() => setSidebarOpen(true)} />
 
           {/* Dashboard Pages Content */}
           <main className="p-6 md:p-8 flex-1 overflow-y-auto bg-[#F7F7F7]">

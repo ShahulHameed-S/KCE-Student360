@@ -42,10 +42,17 @@ async def upload_scores(
 
 @router.get("/count")
 async def get_scores_count(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(RoleRequired(["admin", "faculty", "mentor"])),
     db: Session = Depends(get_db)
 ):
-    """Retrieves the total count of assessment scores in the system."""
+    """Retrieves the total count of assessment scores accessible to the current staff user."""
+    if current_user.role == "mentor":
+        mentor_students = resolve_mentor_students(db, current_user)
+        allowed_ids = [s.id for s in mentor_students]
+        if not allowed_ids:
+            return {"count": 0}
+        count = db.query(AssessmentScore).filter(AssessmentScore.student_id.in_(allowed_ids)).count()
+        return {"count": count}
     count = db.query(AssessmentScore).count()
     return {"count": count}
 

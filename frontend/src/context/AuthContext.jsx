@@ -8,13 +8,6 @@ console.log("API URL:", import.meta.env.VITE_API_BASE_URL);
 
 export const AuthContext = createContext();
 
-const MOCK_USERS = [
-  { email: "faculty@student360.com", password: "Password123!", name: "Dr. Ramanujam", role: "faculty" },
-  { email: "mentor@student360.com", password: "Password123!", name: "Dr. Monisha R", role: "mentor" },
-  { email: "student@student360.com", password: "Password123!", name: "Shahul", role: "student", studentId: "1", registerNo: "22AD001" },
-  { email: "admin@student360.com", password: "Password123!", name: "Admin Officer", role: "admin" }
-];
-
 const getErrorMessage = (error) => {
   if (!error) return "Login failed";
 

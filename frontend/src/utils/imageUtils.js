@@ -9,6 +9,10 @@ export const resolveImageUrl = (url, timestamp = null) => {
   const ts = timestamp || Date.now();
 
   if (cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://")) {
+    // Preserve short-lived Supabase signed URLs untouched so token signatures stay valid
+    if (cleanUrl.includes("/storage/v1/object/sign/") || cleanUrl.includes("token=")) {
+      return cleanUrl;
+    }
     if (cleanUrl.includes("/uploads/")) {
       return cleanUrl.includes("?")
         ? `${cleanUrl}&v=${ts}`
@@ -27,6 +31,11 @@ export const resolveImageUrl = (url, timestamp = null) => {
 
   if (cleanUrl.startsWith("leaderboard/")) {
     return `/${cleanUrl}`;
+  }
+
+  if (cleanUrl.startsWith("/uploads/profile/") || cleanUrl.startsWith("uploads/profile/")) {
+    // Legacy ephemeral local profile image paths are missing; return null so UI shows default initials avatar
+    return null;
   }
 
   if (cleanUrl.startsWith("/uploads/")) {

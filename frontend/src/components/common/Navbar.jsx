@@ -2,13 +2,14 @@ import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../hooks/useAuth";
 import { getStudentImageUrl } from "../../utils/imageUtils";
-import { User, Calendar, LogOut } from "lucide-react";
+import { User, Calendar, LogOut, Menu } from "lucide-react";
 import api from "../../services/api";
 
-export const Navbar = ({ title }) => {
+export const Navbar = ({ title, onMenuToggle }) => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [dropdownOpen, setDropdownOpen] = useState(false);
+
 
   const originalAdminToken = sessionStorage.getItem("original_admin_token") || localStorage.getItem("original_admin_token");
 
@@ -120,7 +121,15 @@ export const Navbar = ({ title }) => {
       )}
       <header className="bg-white border-b border-[#D1D5DB] h-14 px-6 flex items-center justify-between z-10 shadow-none">
         {/* Title */}
-        <div>
+        <div className="flex items-center space-x-3.5">
+          <button
+            type="button"
+            onClick={onMenuToggle}
+            className="md:hidden p-1 text-[#214C55] hover:bg-slate-50 cursor-pointer focus:outline-none transition-colors border border-[#D1D5DB]"
+            aria-label="Toggle Sidebar"
+          >
+            <Menu size={18} />
+          </button>
           <h2 className="text-sm font-extrabold text-[#214C55] uppercase tracking-wider">{title || "Student360"}</h2>
         </div>
 
