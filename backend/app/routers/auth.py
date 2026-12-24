@@ -1,10 +1,17 @@
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 from app.dependencies import get_db, get_current_active_user
 from app.models.user import User
-from app.schemas.auth import LoginRequest, TokenResponse, UserAuthResponse, RefreshTokenRequest, ForgotPasswordRequest, VerifyOtpRequest, ResetPasswordRequest
+from app.schemas.auth import (
+    LoginRequest, TokenResponse, UserAuthResponse, RefreshTokenRequest,
+    ForgotPasswordRequest, VerifyOtpRequest, ResetPasswordRequest, ChangePasswordRequest,
+)
 from app.services.auth_service import authenticate_user, create_user_auth_payload
-from app.utils.security import create_access_token, create_refresh_token, decode_token
+from app.utils.security import (
+    create_access_token, create_refresh_token, decode_token,
+    compute_credential_marker, verify_credential_marker, verify_password,
+    get_password_hash, validate_password_for_bcrypt,
+)
 from app.utils.rate_limit import enforce_rate_limit, get_client_ip
 from app.utils.response_utils import error_response
 
@@ -33,11 +40,12 @@ async def login(payload: LoginRequest, request: Request, db: Session = Depends(g
             }
         )
 
-    # Encode details into token data payload
+    # Encode details into token data payload including keyed HMAC credential-state marker
     token_data = {
         "sub": str(user.id),
         "email": user.email,
-        "role": user.role
+        "role": user.role,
+        "csm": compute_credential_marker(user.id, user.password_hash),
     }
 
     access_token = create_access_token(data=token_data)
@@ -116,10 +124,24 @@ async def refresh_token(payload: RefreshTokenRequest, db: Session = Depends(get_
             }
         )
 
+    if not verify_credential_marker(token_data.get("csm"), user.id, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={
+                "success": False,
+                "error": {
+                    "code": "AUTH_INVALID_TOKEN",
+                    "message": "Invalid or expired token",
+                    "details": None
+                }
+            }
+        )
+
     new_token_data = {
         "sub": str(user.id),
         "email": user.email,
-        "role": user.role
+        "role": user.role,
+        "csm": compute_credential_marker(user.id, user.password_hash),
     }
 
     access_token = create_access_token(data=new_token_data)
@@ -139,6 +161,87 @@ async def logout():
     return {
         "success": True,
         "message": "Logged out successfully"
+    }
+
+
+@router.post("/change-password")
+async def change_password(
+    payload: ChangePasswordRequest,
+    request: Request,
+    response: Response,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Authenticated self-service password change for supported roles
+    (admin, faculty, mentor, student).
+    - Verifies current password before updating.
+    - Rejects mismatched confirmation, weak passwords, historical default, and reusing current password.
+    - Never logs or returns passwords/hashes; emits Cache-Control: no-store.
+    - Changing password automatically invalidates all prior access & refresh JWTs
+      for this account via the keyed HMAC credential-state marker (`csm`).
+    """
+    from app.models.otp_models import PasswordResetLog
+
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+
+    if current_user.role not in ("admin", "faculty", "mentor", "student"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Password change is not enabled for this account role."
+        )
+
+    ip = get_client_ip(request)
+    enforce_rate_limit(f"chg_pw_ip:{ip}", max_requests=30, window_seconds=300)
+    enforce_rate_limit(f"chg_pw_uid:{current_user.id}", max_requests=10, window_seconds=300)
+
+    if not payload.current_password or not verify_password(payload.current_password, current_user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Current password is incorrect."
+        )
+
+    new_pw = payload.new_password or ""
+    if new_pw != (payload.confirm_password or ""):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="New password and confirmation do not match."
+        )
+    try:
+        validate_password_for_bcrypt(new_pw, require_complexity=True)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc)
+        )
+    if new_pw == payload.current_password or verify_password(new_pw, current_user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="New password must be different from your current password."
+        )
+
+    try:
+        current_user.password_hash = get_password_hash(new_pw)
+        log = PasswordResetLog(
+            user_id=current_user.id,
+            email=current_user.email,
+            register_no=current_user.username if current_user.role == "student" else None,
+            role=current_user.role,
+            action="authenticated_password_change",
+            status="success",
+            message="User changed account password while authenticated; prior sessions invalidated."
+        )
+        db.add(log)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    return {
+        "success": True,
+        "reauthenticate_required": True,
+        "message": "Password changed successfully. Please sign in again with your new password."
     }
 
 def _check_otp_self_service_enabled():
@@ -530,10 +633,12 @@ async def reset_password(payload: ResetPasswordRequest, request: Request, db: Se
 
     _check_otp_self_service_enabled()
 
-    if not payload.new_password or len(payload.new_password) < 8 or payload.new_password.lower() == "password123!":
+    try:
+        validate_password_for_bcrypt(payload.new_password or "", require_complexity=True)
+    except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Password must be at least 8 characters and not a predictable default."
+            detail=str(exc)
         )
 
     try:

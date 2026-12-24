@@ -67,5 +67,14 @@ export const authService = {
       new_password: newPassword
     });
     return response.data;
+  },
+
+  changePassword: async (currentPassword, newPassword, confirmPassword) => {
+    const response = await api.post("/auth/change-password", {
+      current_password: currentPassword,
+      new_password: newPassword,
+      confirm_password: confirmPassword
+    });
+    return response.data;
   }
 };

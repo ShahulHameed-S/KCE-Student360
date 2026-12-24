@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status, UploadFile, File
 from sqlalchemy.orm import Session
 from typing import Dict, Any, List, Optional
 import io
@@ -1514,6 +1514,7 @@ async def admin_upload_scores(
 @router.post("/students/{register_no}/reset-password")
 async def admin_reset_student_password(
     register_no: str,
+    response: Response,
     current_user: User = Depends(RoleRequired(["admin"])),
     db: Session = Depends(get_db)
 ):
@@ -1521,13 +1522,19 @@ async def admin_reset_student_password(
     Admin resets a student's password to a temporary password.
     Temporary password is shown exactly once in the response.
     It is hashed with bcrypt before saving.
+    Prior access & refresh JWTs for this student are invalidated via the HMAC `csm` marker.
     """
     import secrets
     import string
     from app.models.otp_models import PasswordResetLog
     from app.models.student import Student
+    from app.utils.rate_limit import enforce_rate_limit
     from app.utils.security import get_password_hash
     from sqlalchemy import func
+
+    enforce_rate_limit(f"admin_pw_reset:{current_user.id}", max_requests=20, window_seconds=60)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
 
     # Find student
     student = db.query(Student).filter(func.lower(Student.register_no) == register_no.lower()).first()
@@ -1538,32 +1545,106 @@ async def admin_reset_student_password(
     user = db.query(User).filter(User.id == student.user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User account not found for student")
+    if user.role != "student":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This endpoint is strictly scoped to student accounts."
+        )
 
-    # Generate temporary password
+    # Generate temporary password (12 chars CSPRNG alphanumeric, no '!')
     alphabet = string.ascii_letters + string.digits
-    temp_pass = ''.join(secrets.choice(alphabet) for i in range(10))
+    temp_pass = ''.join(secrets.choice(alphabet) for i in range(12))
 
-    # Hash and save password
-    user.password_hash = get_password_hash(temp_pass)
-    
-    # Log reset
-    log = PasswordResetLog(
-        user_id=user.id,
-        admin_id=current_user.id,
-        email=user.email,
-        register_no=student.register_no,
-        role=user.role,
-        action="admin_password_reset",
-        status="success",
-        message=f"Password reset by administrator {current_user.email}"
-    )
-    db.add(log)
-    db.commit()
+    # Hash and save password atomically with audit log
+    try:
+        user.password_hash = get_password_hash(temp_pass)
+        log = PasswordResetLog(
+            user_id=user.id,
+            admin_id=current_user.id,
+            email=user.email,
+            register_no=student.register_no,
+            role=user.role,
+            action="admin_password_reset",
+            status="success",
+            message=f"Password reset by administrator {current_user.email}"
+        )
+        db.add(log)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
 
     return {
         "success": True,
         "temporary_password": temp_pass,
         "message": "Password reset successfully. Copy this password now. It will not be shown again."
+    }
+
+
+@router.post("/users/{user_id}/reset-password")
+async def admin_reset_legacy_student_user_password(
+    user_id: int,
+    response: Response,
+    current_user: User = Depends(RoleRequired(["admin"])),
+    db: Session = Depends(get_db)
+):
+    """
+    Narrowly scoped admin-only recovery endpoint for student user accounts
+    (including legacy student rows without a corresponding students profile).
+    - Restricted to role == 'student' (cannot reset admin/faculty/mentor/placement_mentor).
+    - Preserves user.id, user.role, and user.is_active; never fabricates student profiles.
+    - Generates a unique 12-char CSPRNG temporary password returned exactly once.
+    - Logs non-secret audit record without printing/storing the temporary password.
+    Prior access & refresh JWTs for this student are invalidated via the HMAC `csm` marker.
+    """
+    import secrets
+    import string
+    from app.models.otp_models import PasswordResetLog
+    from app.models.student import Student
+    from app.utils.rate_limit import enforce_rate_limit
+    from app.utils.security import get_password_hash
+
+    enforce_rate_limit(f"admin_pw_reset:{current_user.id}", max_requests=20, window_seconds=60)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User account not found")
+    if user.role != "student":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This endpoint is strictly scoped to student accounts."
+        )
+
+    student = db.query(Student).filter(Student.user_id == user.id).first()
+    alphabet = string.ascii_letters + string.digits
+    temp_pass = "".join(secrets.choice(alphabet) for _ in range(12))
+
+    try:
+        user.password_hash = get_password_hash(temp_pass)
+        log = PasswordResetLog(
+            user_id=user.id,
+            admin_id=current_user.id,
+            email=user.email,
+            register_no=student.register_no if student else None,
+            role=user.role,
+            action="admin_user_id_password_reset",
+            status="success",
+            message="Identity-verified student recovery reset by administrator (no profile fabricated)",
+        )
+        db.add(log)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    return {
+        "success": True,
+        "user_id": user.id,
+        "has_student_profile": student is not None,
+        "temporary_password": temp_pass,
+        "message": "Temporary password generated once. Deliver via verified channel and do not store in plaintext."
     }
 
 
@@ -1581,7 +1662,7 @@ async def admin_impersonate_student(
     from app.models.otp_models import PasswordResetLog
     from app.models.student import Student
     from app.services.auth_service import create_user_auth_payload
-    from app.utils.security import create_access_token, create_refresh_token
+    from app.utils.security import create_access_token, create_refresh_token, compute_credential_marker
     from sqlalchemy import func
 
     # Find student
@@ -1600,6 +1681,7 @@ async def admin_impersonate_student(
         "sub": str(user.id),
         "email": user.email,
         "role": user.role,
+        "csm": compute_credential_marker(user.id, user.password_hash),
         "impersonation": True,
         "impersonated_by_admin_id": current_user.id,
         "original_admin_email": current_user.email

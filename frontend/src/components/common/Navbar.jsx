@@ -2,13 +2,76 @@ import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../hooks/useAuth";
 import { getStudentImageUrl } from "../../utils/imageUtils";
-import { User, Calendar, LogOut, Menu } from "lucide-react";
+import { User, Calendar, LogOut, Menu, KeyRound, X } from "lucide-react";
+import { authService } from "../../services/authService";
 import api from "../../services/api";
 
 export const Navbar = ({ title, onMenuToggle }) => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [pwModalOpen, setPwModalOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [pwError, setPwError] = useState("");
+  const [pwSuccess, setPwSuccess] = useState("");
+  const [pwSubmitting, setPwSubmitting] = useState(false);
+
+  const canChangePassword = ["admin", "faculty", "mentor", "student"].includes(user?.role);
+
+  const closePwModal = () => {
+    setPwModalOpen(false);
+    setCurrentPassword("");
+    setNewPassword("");
+    setConfirmPassword("");
+    setPwError("");
+    setPwSuccess("");
+  };
+
+  const handleChangePasswordSubmit = async (e) => {
+    e.preventDefault();
+    setPwError("");
+    setPwSuccess("");
+    if (!currentPassword) {
+      setPwError("Enter your current password.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPwError("New password and confirmation do not match.");
+      return;
+    }
+    if (newPassword.length < 8) {
+      setPwError("New password must be at least 8 characters.");
+      return;
+    }
+    if (newPassword.includes("\u0000")) {
+      setPwError("New password cannot contain null bytes.");
+      return;
+    }
+    if (new TextEncoder().encode(newPassword).length > 72) {
+      setPwError("New password cannot exceed 72 UTF-8 bytes.");
+      return;
+    }
+    setPwSubmitting(true);
+    try {
+      const res = await authService.changePassword(currentPassword, newPassword, confirmPassword);
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setPwSuccess(res?.message || "Password changed successfully. Please sign in again.");
+      setTimeout(() => {
+        closePwModal();
+        logout();
+        navigate("/login");
+      }, 1000);
+    } catch (err) {
+      const detail = err?.response?.data?.detail;
+      setPwError(typeof detail === "string" ? detail : "Unable to change password. Please verify your inputs.");
+    } finally {
+      setPwSubmitting(false);
+    }
+  };
 
 
   const originalAdminToken = sessionStorage.getItem("original_admin_token") || localStorage.getItem("original_admin_token");
@@ -39,11 +102,12 @@ export const Navbar = ({ title, onMenuToggle }) => {
     const handleKeyDown = (e) => {
       if (e.key === "Escape") {
         setDropdownOpen(false);
+        if (pwModalOpen) closePwModal();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
+  }, [pwModalOpen]);
 
   // Click outside handler to close dropdown
   useEffect(() => {
@@ -202,6 +266,20 @@ export const Navbar = ({ title, onMenuToggle }) => {
                     <User size={14} />
                     <span>My Profile</span>
                   </button>
+                  {canChangePassword && (
+                    <button
+                      onClick={() => {
+                        setDropdownOpen(false);
+                        setPwError("");
+                        setPwSuccess("");
+                        setPwModalOpen(true);
+                      }}
+                      className="w-full text-left px-4 py-2 text-xs font-bold text-[#214C55] hover:bg-[#F7F7F7] flex items-center space-x-2 cursor-pointer uppercase tracking-wider bg-transparent border-none"
+                    >
+                      <KeyRound size={14} />
+                      <span>Change Password</span>
+                    </button>
+                  )}
                   <button
                     onClick={handleLogoutClick}
                     className="w-full text-left px-4 py-2 text-xs font-bold text-rose-600 hover:bg-[#FFF5F5] flex items-center space-x-2 cursor-pointer uppercase tracking-wider border-t border-[#E5E5E5]/60 bg-transparent border-none"
@@ -215,6 +293,106 @@ export const Navbar = ({ title, onMenuToggle }) => {
           </div>
         </div>
       </header>
+      {pwModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="change-password-title"
+        >
+          <div className="bg-white border border-[#D1D5DB] w-full max-w-md shadow-xl">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#D1D5DB]">
+              <h3 id="change-password-title" className="text-xs font-black uppercase tracking-wider text-[#214C55] flex items-center gap-2">
+                <KeyRound size={14} />
+                <span>Change Password</span>
+              </h3>
+              <button
+                type="button"
+                onClick={closePwModal}
+                aria-label="Close Change Password modal"
+                className="text-[#6B7280] hover:text-[#111827] bg-transparent border-none cursor-pointer p-1"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <form onSubmit={handleChangePasswordSubmit} className="p-5 space-y-4">
+              {pwError && (
+                <div className="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 px-3 py-2">
+                  {pwError}
+                </div>
+              )}
+              {pwSuccess && (
+                <div className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-2">
+                  {pwSuccess}
+                </div>
+              )}
+              <div>
+                <label htmlFor="cp-current" className="block text-[11px] font-bold uppercase tracking-wider text-[#214C55] mb-1">
+                  Current Password
+                </label>
+                <input
+                  id="cp-current"
+                  type="password"
+                  autoComplete="current-password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  required
+                  className="w-full px-3 py-2 border border-[#D1D5DB] text-xs focus:outline-none focus:border-[#214C55]"
+                />
+              </div>
+              <div>
+                <label htmlFor="cp-new" className="block text-[11px] font-bold uppercase tracking-wider text-[#214C55] mb-1">
+                  New Password
+                </label>
+                <input
+                  id="cp-new"
+                  type="password"
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  required
+                  minLength={8}
+                  className="w-full px-3 py-2 border border-[#D1D5DB] text-xs focus:outline-none focus:border-[#214C55]"
+                />
+                <p className="text-[10px] text-[#6B7280] mt-1">
+                  8+ characters (max 72 UTF-8 bytes) with uppercase, lowercase, and a number.
+                </p>
+              </div>
+              <div>
+                <label htmlFor="cp-confirm" className="block text-[11px] font-bold uppercase tracking-wider text-[#214C55] mb-1">
+                  Confirm New Password
+                </label>
+                <input
+                  id="cp-confirm"
+                  type="password"
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  required
+                  minLength={8}
+                  className="w-full px-3 py-2 border border-[#D1D5DB] text-xs focus:outline-none focus:border-[#214C55]"
+                />
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E5E5E5]">
+                <button
+                  type="button"
+                  onClick={closePwModal}
+                  className="px-4 py-2 text-xs font-bold uppercase tracking-wider border border-[#D1D5DB] text-[#374151] bg-white hover:bg-[#F7F7F7] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={pwSubmitting}
+                  className="px-4 py-2 text-xs font-bold uppercase tracking-wider bg-[#214C55] text-white hover:bg-[#193A41] disabled:opacity-60 border-none cursor-pointer"
+                >
+                  {pwSubmitting ? "Updating..." : "Update Password"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </>
   );
 };
